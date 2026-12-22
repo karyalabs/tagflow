@@ -12,7 +12,9 @@ import 'package:tagflow/src/model/span.dart';
 /// `MarkdownAdapter` reads back to the same content.
 ///
 /// Use it to save a document that is stored as Markdown after a change,
-/// such as a checked task. The output is what a person would write: marks
+/// such as a checked task. To change a file that a person wrote, use a
+/// `MarkdownFile`, which leaves everything but the edited part as it was.
+/// The output is what a person would write: marks
 /// are `**bold**` and `*italic*`, and a character is escaped only where it
 /// would read as markup. Where the delimiters cannot work, as in
 /// `a<strong>"b"</strong>c`, the mark is an HTML tag.
@@ -21,8 +23,8 @@ import 'package:tagflow/src/model/span.dart';
 /// leaves out, such as comments, raw HTML blocks and link titles, is not
 /// written back, and footnotes and reference links are written the way the
 /// document has them. Take front matter off before reading a file, as the
-/// adapter takes it for content. A few things Markdown cannot say are
-/// written as close as it gets:
+/// adapter takes it for content and only `MarkdownFile` keeps it. A few
+/// things Markdown cannot say are written as close as it gets:
 ///
 /// - underline, superscript and subscript marks are written as `<u>`,
 ///   `<sup>` and `<sub>`, and a disclosure as `<details>` around its
@@ -86,17 +88,20 @@ List<_Part> _parts(List<Block> blocks) {
   for (final group in _groups(blocks, InlinePlace.paragraph)) {
     final block = group.first;
     final previous = parts.lastOrNull?.block;
-    alternate =
+    final isOther =
         block is ListBlock &&
         previous is ListBlock &&
         previous.ordered == block.ordered &&
         !alternate;
     final text = block is ListBlock
-        ? _list(block, alternate: alternate)
+        ? _list(block, alternate: isOther)
         : group.length > 1
         ? _line(group)
         : _block(block);
-    if (text.isNotEmpty) parts.add((block: block, text: text));
+    // An empty list has no text, and so sets nothing apart.
+    if (text.isEmpty) continue;
+    parts.add((block: block, text: text));
+    alternate = isOther;
   }
   return parts;
 }

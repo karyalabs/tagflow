@@ -7,6 +7,7 @@ export 'package:kiso/kiso.dart'
     show DecodeException, Place, Result, ResultCode, TreeOp;
 
 export 'src/adapters/markdown.dart' show MarkdownAdapter;
+export 'src/adapters/markdown_file.dart';
 export 'src/adapters/markdown_stream.dart';
 export 'src/adapters/markdown_writer.dart';
 export 'src/adapters/plain_text_writer.dart';
