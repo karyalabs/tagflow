@@ -80,6 +80,8 @@ final class HtmlWriter {
       _finish(_Writer(this).blocks(policy.apply(document).blocks));
 
   /// The HTML for [blocks], ending in a newline when not empty.
+  ///
+  /// Throws an [ArgumentError] when two blocks share an id.
   String writeBlocks(List<Block> blocks) =>
       write(TagflowDocument(blocks: blocks));
 

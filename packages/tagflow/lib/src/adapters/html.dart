@@ -205,9 +205,12 @@ final class _Style {
           if (value.contains('line-through')) {
             set(Mark.strikethrough, on: true);
           }
-        case 'vertical-align':
+        case 'vertical-align' when value == 'super' || value == 'sub':
           set(Mark.superscript, on: value == 'super');
           set(Mark.subscript, on: value == 'sub');
+        case 'vertical-align' when value == 'baseline':
+          set(Mark.superscript, on: false);
+          set(Mark.subscript, on: false);
       }
     }
     return _Style(next, link);
