@@ -18,5 +18,5 @@ export 'src/model/document.dart';
 export 'src/model/span.dart';
 export 'src/patch/patch.dart'
     show BlockOp, DocumentPatch, DocumentUpdate, diffBlocks;
-export 'src/policy/content_policy.dart';
+export 'src/policy/content_policy.dart' show ContentPolicy;
 export 'src/query/query.dart';

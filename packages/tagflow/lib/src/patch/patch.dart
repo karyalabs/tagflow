@@ -74,9 +74,15 @@ List<BlockOp> diffBlocks(List<Block> previous, List<Block> next) {
     for (var i = start; i < previous.length; i++) previous[i].id: i,
   };
   final nextIds = {for (var i = start; i < next.length; i++) next[i].id};
+  // Blocks change before any of them moves: a block that leaves its parent
+  // for the top level must be gone from the parent by then, or placing the
+  // parent next to it would move the parent into itself.
   final ops = <BlockOp>[
     for (final id in before.keys)
       if (!nextIds.contains(id)) BlockOp.remove(id),
+    for (final block in next.skip(start))
+      if (before[block.id] case final index? when previous[index] != block)
+        BlockOp.replace(block.id, block),
   ];
   final staying = _longestIncreasing([
     for (var i = start; i < next.length; i++) ?before[next[i].id],
@@ -96,7 +102,6 @@ List<BlockOp> diffBlocks(List<Block> previous, List<Block> next) {
       continue;
     }
     if (!staying.contains(index)) ops.add(BlockOp.move(block.id, to: place));
-    if (previous[index] != block) ops.add(BlockOp.replace(block.id, block));
   }
   return ops;
 }

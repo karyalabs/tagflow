@@ -1,4 +1,5 @@
 import 'package:kiso/kiso.dart';
+import 'package:tagflow/src/json/checks.dart';
 import 'package:tagflow/src/model/blocks.dart';
 import 'package:tagflow/src/model/document.dart';
 import 'package:tagflow/src/model/span.dart';
@@ -16,8 +17,9 @@ const documentFormatVersion = 1;
 /// block type one to one, so there is no separate transport model.
 /// Decoding is strict. An unknown block type, an unknown mark, a missing
 /// field or a value of the wrong type fails with a [DecodeException] whose
-/// path points at the bad value, and so does JSON nested hundreds of levels
-/// deep.
+/// path points at the bad value, and so does an image with a width or height
+/// that is not positive. JSON nested hundreds of levels deep and numbers too
+/// large to be finite, such as `1e999`, fail as a whole.
 ///
 /// ```json
 /// {
@@ -62,7 +64,7 @@ abstract final class TagflowJson {
 
   /// Decodes a document envelope.
   static TagflowDocument decodeDocument(Object? json) {
-    _checkNesting(json, '');
+    checkJson(json);
     final envelope = format.decode(json);
     return _build(
       () => TagflowDocument(
@@ -80,7 +82,7 @@ abstract final class TagflowJson {
   /// Decodes a patch. Blocks inside it are decoded as strictly as a
   /// document.
   static DocumentPatch decodePatch(Object? json) {
-    _checkNesting(json, '');
+    checkJson(json);
     return Patch.fromJson(json, (op) => TreeOp.fromJson(op, decodeBlock));
   }
 
@@ -102,7 +104,7 @@ abstract final class TagflowJson {
     String path = '',
     bool assignIds = false,
   }) {
-    _checkNesting(json, path);
+    checkJson(json, path: path);
     return _blocks(json, path, assignIds ? '' : null);
   }
 
@@ -214,7 +216,7 @@ abstract final class TagflowJson {
 
   /// Decodes one block found at [path].
   static Block decodeBlock(Object? json, {String path = ''}) {
-    _checkNesting(json, path);
+    checkJson(json, path: path);
     return _block(json, path, null);
   }
 
@@ -379,30 +381,6 @@ T _build<T>(T Function() build, String path) {
       '${error.name ?? 'value'} ${error.message}: ${error.invalidValue}',
       path: path,
     );
-  }
-}
-
-/// How deeply JSON may nest, far past what a document needs. A block inside
-/// a block is two levels.
-const _maxNesting = 512;
-
-/// Rejects JSON that would overflow the stack of everything that walks the
-/// blocks. This check does not recurse itself.
-void _checkNesting(Object? json, String path) {
-  final open = [(json, 1)];
-  while (open.isNotEmpty) {
-    final (value, depth) = open.removeLast();
-    final children = switch (value) {
-      List<Object?>() => value,
-      Map<Object?, Object?>() => value.values,
-      _ => const <Object?>[],
-    };
-    if (depth > _maxNesting) {
-      throw DecodeException('nested too deeply', path: path);
-    }
-    for (final child in children) {
-      if (child is List || child is Map) open.add((child, depth + 1));
-    }
   }
 }
 

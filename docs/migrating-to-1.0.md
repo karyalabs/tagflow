@@ -414,9 +414,10 @@ After: nothing. Tables are built in, scroll sideways when they are too wide,
 and take their look from `tableBorder` and `codeBlockBackground` (the header
 row) on the theme. Remove `tagflow_table`.
 
-Merged cells are the exception. 1.0 ignores `colspan` and `rowspan`, so the
-cells after a merged one end up in the wrong column. If your tables merge
-cells, stay on 0.0.x or change the tables.
+Merged cells are the exception. 1.0 has none: a cell with a `colspan` or
+`rowspan` shows in its first slot, and the other slots it covered are empty.
+Every cell stays in its column. If your tables need merged cells, stay on
+0.0.x or change the tables.
 
 ### Render only part of the HTML
 

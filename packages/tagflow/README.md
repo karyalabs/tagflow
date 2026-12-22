@@ -169,11 +169,13 @@ TeX as written (a line break inside inline math becomes a space):
 | `$x^2$`, `` $`x^2`$ ``, `\(x^2\)` | a span with `Mark.math` |
 | `$$x^2$$`, `\[x^2\]` (on one line or several), a ```` ```math ```` fence | a `MathBlock` |
 
-Dollars follow pandoc's rules, so `$5 and $10` stays text and `\$` is always
-a dollar. For text full of dollars that never holds math, use
+Dollars follow pandoc's rules and may not be followed by a letter, so
+`$5 and $10` and `$HOME/bin:$PATH` stay text, while `$x$-axis` and `$n$th` are
+math. `\$` is always a dollar. For text full of dollars that never holds math, use
 `MarkdownAdapter(math: false)`. In HTML, math is written as
 `<span class="math math-inline">\(...\)</span>` and
-`<div class="math math-display">\[...\]</div>` for MathJax or KaTeX to
+`<div class="math math-display">\[...\]</div>` for MathJax (load its
+`ui/safe` extension, as TeX can hold any link) or KaTeX to
 typeset, and KaTeX output is read back as its TeX.
 
 ## JSON

@@ -37,7 +37,8 @@ final class ContentPolicy {
   /// The embed types allowed, or null to allow every type.
   ///
   /// [EmbedBlock.unsupported] placeholders are governed by
-  /// [keepPlaceholders] instead.
+  /// [keepPlaceholders] instead, and keep a `url` only when it is allowed as
+  /// a [link].
   final Set<String>? allowedEmbedTypes;
 
   /// Whether rejected content becomes an [EmbedBlock.unsupported]
@@ -119,6 +120,28 @@ final class ContentPolicy {
     blocks: _Sanitizer(this).blocks(document.blocks, 1),
     revision: document.revision,
   );
+}
+
+/// The [attributes] an embed of [type] may keep under [policy].
+///
+/// The `url` of an [EmbedBlock.unsupported] placeholder is a link that a
+/// renderer offers to open, so one that [policy] rejects is removed. What the
+/// attributes of other embeds mean is up to the app that renders them.
+@internal
+Map<String, Object?> checkedAttributes(
+  ContentPolicy policy,
+  String type,
+  Map<String, Object?> attributes,
+) {
+  if (type != EmbedBlock.unsupported || !attributes.containsKey('url')) {
+    return attributes;
+  }
+  final url = attributes['url'];
+  final link = url is String ? policy.link(url) : null;
+  return {
+    for (final MapEntry(:key, :value) in attributes.entries)
+      if (key != 'url') key: value else if (link != null) key: '$link',
+  };
 }
 
 final class _Sanitizer {
@@ -208,7 +231,12 @@ final class _Sanitizer {
       ),
       EmbedBlock(:final id, :final type) =>
         policy.allowsEmbed(type)
-            ? block.withChildren(inner(block.children))
+            ? EmbedBlock(
+                id: id,
+                type: type,
+                attributes: checkedAttributes(policy, type, block.attributes),
+                children: inner(block.children),
+              )
             : policy.placeholder(id: id, source: type),
     };
   }

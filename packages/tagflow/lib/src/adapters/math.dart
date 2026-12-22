@@ -85,15 +85,39 @@ enum MathDelimiter {
 /// Whether the dollars at [start] and [end] in [source], with no other dollar
 /// between them, are around math.
 ///
-/// The rules of pandoc, which keep prices as text: no space inside the
-/// dollars, and no digit after them.
+/// The rules of pandoc, which keep prices as text, made a little stricter
+/// for shell variables and ticker symbols: no space inside the dollars, and
+/// nothing after them that [mayFollowDollar] rejects.
 bool _dollarsHold(String source, int start, int end) =>
     end > start + 1 &&
     source[end] == r'$' &&
     !_isSpace(source[start + 1]) &&
     // A space after a backslash is a TeX space, not one around the math.
     (!_isSpace(source[end - 1]) || source[end - 2] == r'\') &&
-    !(end + 1 < source.length && isDigit(source[end + 1]));
+    mayFollowDollar(source, end + 1);
+
+/// Whether what is at [offset] in [source] may directly follow the closing
+/// dollar of `$...$`.
+///
+/// An ASCII letter or digit or a `{` may not, so that `$HOME/bin:$PATH`,
+/// `$HOME/${USER}` and `$AAPL/$TSLA` stay text, except for the endings
+/// people put on math: `$n$th`, `$k$s`. Letters of scripts written without
+/// spaces, as in `$x$是`, are fine.
+@internal
+bool mayFollowDollar(String source, int offset) =>
+    offset >= source.length ||
+    !_startsWord.hasMatch(source[offset]) ||
+    _ending.matchAsPrefix(source, offset) != null;
+
+/// Whether [rest], all there is after a dollar so far, may still grow into
+/// an ending that [mayFollowDollar] allows, or into a longer word.
+@internal
+bool mayBecomeEnding(String rest) =>
+    _endings.any((ending) => ending.startsWith(rest));
+
+const _endings = ['th', 'st', 'nd', 'rd', 's'];
+final _startsWord = RegExp('[A-Za-z0-9{]');
+final _ending = RegExp('(?:${_endings.join('|')})(?![A-Za-z0-9])');
 
 bool _isSpace(String char) => char.trim().isEmpty;
 

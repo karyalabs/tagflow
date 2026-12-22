@@ -129,6 +129,14 @@ void main() {
       ('removed and inserted first', [a, b], [c, b]),
       ('reordered', [a, b, c], [c, a, b]),
       ('emptied', [a, b], <Block>[]),
+      (
+        'moved out of a block it is now next to',
+        [
+          b,
+          QuoteBlock(id: 'd', children: [c]),
+        ],
+        [c, QuoteBlock(id: 'd', children: const []), b],
+      ),
       ('all at once', [a, b, c], [c, _p('d'), _p('e'), _p('a', 'a2'), _p('f')]),
     ]) {
       test(name, () {

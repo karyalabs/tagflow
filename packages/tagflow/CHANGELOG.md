@@ -2,6 +2,36 @@
 
 ## Unreleased
 
+- `MarkdownAdapter` keeps the images in raw HTML blocks, such as an `<img>`
+  on its own line or the `<p align="center"><img ...></p>` of a README. Tags
+  of no HTML element stay text, so `List<int>` and `<think>` no longer
+  disappear, and a `>` inside a quoted attribute no longer loses the link or
+  image. The description of a Markdown image keeps its quotes and angle
+  brackets, which were stored as `&quot;` and `&gt;`.
+- A closing `$` with a letter, digit or `{` right after it is not math, so
+  `$HOME/bin:$PATH` and `$AAPL/$TSLA` stay text. `$n$th`, `$x$s` and
+  `$x$-axis` are still math.
+- Blocks in the table cells of `MarkdownAdapter` and `MarkdownStream` have
+  the ids that the builders, `HtmlAdapter` and the codec give them:
+  `b0.0.0.0` rather than `b0.0.0`.
+- `HtmlAdapter` fills the slots covered by a `colspan` or `rowspan` with empty
+  cells, so later cells stay in their columns, and gives the `id` of a
+  wrapper such as `<section id="install">` to the first block inside. A table
+  ends after 262,144 cells, as Markdown tables do.
+- An `ImageBlock` rejects a width or height that is not positive and finite.
+  `HtmlAdapter` reads one as unknown, and the codec fails, as it does for any
+  number too large to be finite.
+- Security: character references in the attributes of raw HTML in Markdown
+  are all decoded before the policy sees a URL, so `javascript&colon;...` is
+  rejected, and the `url` of a `tagflow.unsupported` embed goes through the
+  policy in `ContentPolicy.apply` and `HtmlAdapter`. `HtmlWriter` documents
+  what a page needs to typeset math from others safely.
+- Hostile or unlucky input no longer stalls or crashes the parsers. Table
+  rows with blank padded cells, long runs of spaces or backticks, unclosed
+  tags, many `<br>`, deeply nested HTML or embed attributes, and nested code
+  fences in highlighted Markdown now take linear time and bounded stack.
+- `diffBlocks` no longer makes an invalid patch when a nested block moves to
+  the top level next to its old parent.
 - A [migration guide](../../docs/migrating-to-1.0.md) for apps on `0.0.x` and
   `1.0.0-beta`.
 - Math is part of the model. `Mark.math` marks a span whose text is TeX

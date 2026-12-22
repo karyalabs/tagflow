@@ -295,6 +295,37 @@ void main() {
     }
   });
 
+  test('should keep cells in their columns next to merged ones', () {
+    final cases = {
+      '<tr><td colspan=2>a<td>b<tr><td rowspan=0>c<td>d<td>e<tr><td>f': [
+        ['a', '', 'b'],
+        ['c', 'd', 'e'],
+        ['', 'f', ''],
+      ],
+      // A cell does not reach into the next group of rows.
+      '<thead><tr><th rowspan=9>a<th>b<tbody><tr><td>c<td>d': [
+        ['a', 'b'],
+        ['c', 'd'],
+      ],
+      '<tr><td rowspan=2 colspan=2>a<td>b<tr><td>c': [
+        ['a', '', 'b'],
+        ['', '', 'c'],
+      ],
+    };
+    for (final MapEntry(key: html, value: rows) in cases.entries) {
+      final table = parse('<table>$html</table>').single as TableBlock;
+      expect([
+        for (final row in table.rows)
+          [
+            for (final cell in row)
+              const PlainTextWriter().writeBlocks(cell.children),
+          ],
+      ], rows);
+    }
+    final wide = parse('<table>${'<tr><td colspan=100000>a' * 5000}</table>');
+    expect((wide.single as TableBlock).columns, hasLength(1));
+  });
+
   test('should read the header rows of a thead', () {
     final table =
         parse(
@@ -380,6 +411,60 @@ void main() {
       '<p id="intro">a</p><p id="intro">b</p><p id="b0">c</p>',
     );
     expect(blocks.map((b) => b.id), ['intro', 'b1', 'b2']);
+  });
+
+  test('should give the id of a wrapper to the first block in it', () {
+    final blocks = parse(
+      '<section id="a"><h2>x</h2><p>x</p></section>'
+      '<div id="b"><div id="c"><img src="data:x"><p>x</p></div></div>'
+      '<div id="d"><p id="own">x</p></div><div id="e"></div><p>x</p>',
+    );
+    expect(blocks.map((b) => b.id), ['a', 'b1', 'c', 'own', 'b4']);
+  });
+
+  test('should read sizes no image can have as unknown', () {
+    for (final size in ['0', '9' * 310, '50%', 'x']) {
+      final image = parse('<img src="https://a.dev" width="$size">').single;
+      expect((image as ImageBlock).width, isNull);
+    }
+  });
+
+  test('should drop embed attributes that cannot be encoded', () {
+    for (final json in ['{"a":${'[' * 9999}${']' * 9999}}', '{"a":1e999}']) {
+      final embed = parse(
+        '<div data-tagflow-embed="a.b" data-tagflow-attributes=\'$json\'>',
+      ).single;
+      expect((embed as EmbedBlock).attributes, isEmpty);
+    }
+  });
+
+  test('should check the url of a placeholder against the policy', () {
+    const policy = ContentPolicy(keepPlaceholders: true);
+    for (final (url, kept) in [
+      ('https://a.dev', 'https://a.dev'),
+      ('javascript:x', null),
+    ]) {
+      final expected = {'source': 'video', 'url': ?kept};
+      final read = parse(
+        '<div data-tagflow-embed="tagflow.unsupported" '
+        'data-tagflow-attributes=\'{"source":"video","url":"$url"}\'></div>',
+        policy: policy,
+      );
+      final applied = policy.apply(
+        TagflowDocument(
+          blocks: [
+            EmbedBlock(
+              id: 'b0',
+              type: EmbedBlock.unsupported,
+              attributes: {'source': 'video', 'url': url},
+            ),
+          ],
+        ),
+      );
+      for (final blocks in [read, applied.blocks]) {
+        expect((blocks.single as EmbedBlock).attributes, expected);
+      }
+    }
   });
 
   test('should drop blocks past the depth limit', () {

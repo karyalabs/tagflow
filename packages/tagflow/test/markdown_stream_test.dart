@@ -57,6 +57,7 @@ Prices are $5, $5-$10 or **$1,200.50** per $PATH. Done! Cited [1][2] and [^note]
 |---|:---:|--:|
 | `a \| b` | **1** | [x](https://x.io) |
 | $5 | | end |
+| - x |     |     |
 
 > Quoted **across
 > lines** here.
@@ -75,6 +76,12 @@ Because `it` does.
 </details>
 
     indented **code**
+
+The $n$th `List<int>` or Vec<T> in $HOME/bin:$PATH, on the $x$-axis.
+
+<p align="center">
+  <img src="https://x.io/cat.png" alt="a > b">
+</p>
 
 1986 was **`good`**. Line one\
 line two of *this
@@ -201,7 +208,10 @@ void main() {
       ('a tag', 'a <kb', 'a'),
       ('a character reference', 'a &am', 'a'),
       ('an escape', r'a\', 'a'),
+      ('a > in an attribute', 'a <a title="b > c" hr', 'a'),
+      ('a type parameter', 'a Vec<T> b', 'a Vec<T> b'),
       ('inline math', r'so $x^2 + ', 'so'),
+      ('an ending after math', r'so $n$t', 'so'),
       ('display math', 'so\n\$\$\nx^2\n', 'so'),
       ('a math fence', 'so\n\n```math\nx^2', 'so'),
       ('TeX math', r'so \(x', 'so'),

@@ -1,5 +1,7 @@
 import 'package:markdown/markdown.dart' as md;
 import 'package:meta/meta.dart';
+import 'package:tagflow/src/adapters/html_tag.dart';
+import 'package:tagflow/src/adapters/math.dart';
 
 /// The Markdown to show for [text], the open end of a Markdown stream.
 ///
@@ -92,7 +94,49 @@ bool isMath(String info) => info.split(RegExp(r'\s')).first == 'math';
 
 /// Whether the unfinished [line] of a code block may still close it.
 @internal
-bool mayCloseFence(String line) => _fenceEnd.hasMatch(line);
+bool mayCloseFence(String line) => _closingFence(line) != null;
+
+/// The marker of the closing code fence that [line] holds, after the markers
+/// of quotes around it, or null when it holds anything else. Empty for a
+/// line without a marker.
+String? _closingFence(String line) {
+  final start = _skip(line, 0, '> \t');
+  final char = start < line.length ? line[start] : '';
+  final end = char == '`' || char == '~' ? _skip(line, start, char) : start;
+  return _skip(line, end, ' \t') == line.length
+      ? line.substring(start, end)
+      : null;
+}
+
+/// The first offset in [text] at or after [from] whose character is not one
+/// of [chars].
+int _skip(String text, int from, String chars) {
+  var i = from;
+  while (i < text.length && chars.contains(text[i])) {
+    i++;
+  }
+  return i;
+}
+
+/// Whether [row] is the delimiter row of a table, such as `|:--|-|`, or may
+/// become one.
+bool _isDelimiterRow(String row) {
+  final first = _skipCell(row, row.startsWith('|') ? 1 : 0);
+  if (!first.hasDashes) return false;
+  var i = first.end;
+  while (row.startsWith('|', i)) {
+    i = _skipCell(row, i + 1).end;
+  }
+  return i == row.length;
+}
+
+/// Reads as much of a cell like ` :-: ` as there is at [from] in [row].
+({int end, bool hasDashes}) _skipCell(String row, int from) {
+  int colon(int at) => row.startsWith(':', at) ? at + 1 : at;
+  final start = colon(_skip(row, from, ' \t'));
+  final end = _skip(row, start, '-');
+  return (end: _skip(row, colon(end), ' \t'), hasDashes: end > start);
+}
 
 final _references = RegExp(
   // Code, escapes and footnote definitions stay as they are.
@@ -135,9 +179,6 @@ final _marker = RegExp(r'[ \t]*([-+*]|(\d{1,9})[.)])(?:[ \t]+|$)');
 final _checkbox = RegExp(r'\[[ xX]\](?:[ \t]+|$)');
 final _quote = RegExp('[ \t]*>[ \t]?');
 final _spaces = RegExp('[ \t]*');
-final _delimiterRow = RegExp(
-  r'^\|?[ \t]*:?-+:?[ \t]*(?:\|[ \t]*:?-*:?[ \t]*)*$',
-);
 final _definition = RegExp(r'^\[[^\]]+\]:');
 
 // What the last line may consist of while its block is still undecided:
@@ -148,15 +189,6 @@ final _undecided = RegExp(
   r'^(?:[-+*_=~`#>:| \t]*|\d{1,9}[.)]?|`{3,}[^`]*|~{3,}.*'
   r'|\[[^\]]{0,120}\]?|\[[^\]]+\]:.*|<(?:[a-zA-Z/!?][^>]*)?)$',
 );
-final _fenceEnd = RegExp(r'^[> \t]*(`*|~*)[ \t]*$');
-
-// What may be the closing `#`s of a heading.
-final _headingEnd = RegExp(r'\s+#*$');
-
-final _detailsOpen = RegExp(r'<details\b[^>]*>', caseSensitive: false);
-final _summaryOpen = RegExp(r'\s*<summary\b[^>]*>', caseSensitive: false);
-
-final _summaryEnd = RegExp(r'</summary\s*>', caseSensitive: false);
 
 /// What a run of text at the end of the scanned lines belongs to.
 enum _Leaf {
@@ -209,11 +241,11 @@ final class _BlockScan {
   /// still become something other than it looks like now.
   bool isUnsettled(int start) {
     final line = text.substring(start);
-    if (fence != null) return _fenceEnd.hasMatch(line);
+    if (fence != null) return mayCloseFence(line);
     final (content, isNew) = _containers(line);
     final rest = line.substring(content);
     if (leaf == _Leaf.tableRow || leaf == _Leaf.headerRow) {
-      if (_delimiterRow.hasMatch(rest)) return true;
+      if (_isDelimiterRow(rest)) return true;
     } else if (rest.startsWith('|')) {
       return true;
     }
@@ -229,8 +261,7 @@ final class _BlockScan {
     wasHeading = false;
     if (fence case final open?) {
       wasBlank = false;
-      final close = _fenceEnd.firstMatch(line)?[1] ?? '';
-      if (close.startsWith(open)) {
+      if (_closingFence(line)?.startsWith(open) ?? false) {
         fence = null;
         wasFence = true;
       }
@@ -264,7 +295,7 @@ final class _BlockScan {
         leaf == _Leaf.text && _setext.hasMatch(rest)) {
       leaf = _Leaf.none;
     } else if (leaf == _Leaf.tableRow ||
-        leaf == _Leaf.headerRow && _delimiterRow.hasMatch(rest)) {
+        leaf == _Leaf.headerRow && _isDelimiterRow(rest)) {
       leaf = _Leaf.tableRow;
       leafLine = start;
       leafStart = start + content + _lastCell(rest);
@@ -292,6 +323,7 @@ final class _BlockScan {
     // A lone inline tag starts a block of its own, but not inside a
     // paragraph.
     return match != null &&
+        !startsUnknownTag(rest) &&
         (leaf == _Leaf.none || match.namedGroup('condition_7') == null);
   }
 
@@ -313,6 +345,14 @@ final class _BlockScan {
   (int, bool) _containers(String line, {List<int>? open}) {
     var at = 0;
     var isNew = false;
+    final ruleStart = _ruleStart(line);
+    // The columns are in order, as every item starts inside the one before.
+    void closeItems(int column) {
+      while (open != null && open.isNotEmpty && open.last > column) {
+        open.removeLast();
+      }
+    }
+
     while (true) {
       if (_quote.matchAsPrefix(line, at) case final quote?) {
         // Going on with a quote and starting one look the same. Only text
@@ -322,25 +362,42 @@ final class _BlockScan {
         continue;
       }
       final item = _marker.matchAsPrefix(line, at);
-      if (item == null || _rule.hasMatch(line.substring(at))) break;
+      if (item == null ||
+          at >= ruleStart && _rule.hasMatch(line.substring(at))) {
+        break;
+      }
       // Only a list that starts with 1 can interrupt a paragraph.
       final number = item[2];
       if (number != null && number != '1' && leaf != _Leaf.none) {
         if ((open ?? _items).isEmpty) break;
       }
       final column = item.start + _indentOf(item[0]!);
-      open
-        ?..removeWhere((content) => content > column)
-        ..add(item.end);
+      closeItems(column);
+      open?.add(item.end);
       isNew = true;
       at = _checkbox.matchAsPrefix(line, item.end)?.end ?? item.end;
     }
     at = _spaces.matchAsPrefix(line, at)!.end;
     if (!isNew && wasBlank && at < line.length) {
-      open?.removeWhere((content) => content > at);
+      closeItems(at);
     }
     return (at, isNew);
   }
+}
+
+/// Where a thematic break that ends [line] could start: the offset after
+/// which it holds only one kind of character and spaces.
+///
+/// Tells most markers of a line full of them from a thematic break without
+/// reading the rest of the line again for each.
+int _ruleStart(String line) {
+  final last = _trimEnd(line, 0, line.length) - 1;
+  if (last < 0) return line.length;
+  var i = last;
+  while (i > 0 && (line[i - 1] == line[last] || line[i - 1].trim().isEmpty)) {
+    i--;
+  }
+  return i;
 }
 
 final _cellText = RegExp(r'[^|>\s]');
@@ -389,13 +446,10 @@ String _show(_BlockScan blocks, int end) {
 
 String _showText(_BlockScan blocks, int end, {bool isRetry = false}) {
   final _BlockScan(:text, :leafStart, :leafLine) = blocks;
-  final closing = blocks.wasHeading
-      ? _headingEnd.firstMatch(text.substring(leafStart, end))
-      : null;
   final shown = _closeInline(
     text,
     leafStart,
-    closing == null ? end : leafStart + closing.start,
+    blocks.wasHeading ? _headingEnd(text, leafStart, end) : end,
   );
   if (shown == null) return text.substring(0, leafLine);
   final lastLine = text.lastIndexOf('\n', end - 1) + 1;
@@ -410,22 +464,42 @@ String _showText(_BlockScan blocks, int end, {bool isRetry = false}) {
       : visible;
 }
 
+/// Where the text of the heading from [start] to [end] stops, before what
+/// may be its closing `#`s.
+int _headingEnd(String text, int start, int end) {
+  var hashes = end;
+  while (hashes > start && text[hashes - 1] == '#') {
+    hashes--;
+  }
+  final stop = _trimEnd(text, start, hashes);
+  return stop == hashes ? end : stop;
+}
+
 /// An open HTML block shows only when it opens a `<details>` element, whose
 /// summary shows as it arrives.
 String _showHtml(String text, int start, int end) {
   final html = text.substring(start, end);
-  final details = _detailsOpen.allMatches(html).lastOrNull;
-  if (details == null) return text.substring(0, end);
+  final tags = HtmlTag.allIn(html).toList();
+  final last = tags.lastIndexWhere(
+    (tag) => tag.name == 'details' && !tag.isClosing,
+  );
+  if (last < 0) return text.substring(0, end);
+  final details = tags[last];
   final before = text.substring(0, start + details.start);
-  final summary = _summaryOpen.matchAsPrefix(html, details.end);
-  if (summary == null) {
+  final inside = tags.skip(last + 1);
+  final summary = inside.firstOrNull;
+  if (summary == null ||
+      summary.name != 'summary' ||
+      html.substring(details.end, summary.start).trim().isNotEmpty) {
     // The summary may still come.
     final rest = html.substring(details.end).trimLeft();
     return rest.isEmpty || rest.startsWith('<') && !rest.contains('>')
         ? before
         : text.substring(0, end);
   }
-  if (html.contains(_summaryEnd, summary.end)) return text.substring(0, end);
+  if (inside.any((tag) => tag.name == 'summary' && tag.isClosing)) {
+    return text.substring(0, end);
+  }
   final shown = _closeInline(text, start + summary.end, end);
   return shown == null ? before : '${shown.show(text)}</summary>';
 }
@@ -449,12 +523,17 @@ final _word = RegExp('[A-Za-z0-9]');
 final _punctuation = md.DelimiterRun.unicodePunctuationPattern;
 const _maxEntity = 34;
 final _entity = RegExp(r'&(?:#?[a-zA-Z0-9]*)?$');
-final _tag = RegExp('<[a-zA-Z/!?][^<>]*>');
+
+// The alternatives start with different characters, so a match never goes
+// back over one.
+const _tagContent = '(?:[^<>"\']|"[^"]*"|\'[^\']*\')*';
+final _tag = RegExp('<(?:[a-zA-Z/]$_tagContent|[!?][^<>]*)>');
 final _openTag = RegExp(
   r'<(?:/?(?:[a-zA-Z][a-zA-Z0-9-]*)?|!(?:-[\s\S]*)?|\?[\s\S]*'
   r'|(?:https?|mailto|ftp):[^\s<>]*'
   '|/?(?:a|abbr|b|big|br|cite|code|del|dfn|em|font|i|img|ins|kbd|mark|p|q|s'
-  r'|samp|small|span|strike|strong|sub|summary|sup|u|var)[\s/][^<>]*)$',
+  '|samp|small|span|strike|strong|sub|summary|sup|u|var)'
+  '[\\s/]$_tagContent(?:"[^"]*|\'[^\']*)?)\$',
   caseSensitive: false,
 );
 
@@ -499,8 +578,10 @@ _Shown? _closeInline(String text, int start, int end) {
 
   void hold(int at) => stop = at;
 
-  // Whether no `\)` is left, so text full of `\(` is searched once.
+  // Whether no `\)` is left, so text full of `\(` is searched once, and
+  // where the last `` `$ `` is, for text full of `` $` ``.
   var noMathEnd = false;
+  late final lastTicked = text.lastIndexOf(r'`$');
 
   var i = start;
   scan:
@@ -509,7 +590,7 @@ _Shown? _closeInline(String text, int start, int end) {
     switch (char) {
       case r'\':
         // At the end of a line it may be a line break.
-        if (text.substring(i + 1, end).trim().isEmpty) {
+        if (_isBlank(text, i + 1, end)) {
           hold(i);
           break scan;
         }
@@ -531,7 +612,7 @@ _Shown? _closeInline(String text, int start, int end) {
         }
         i = mathEnd < 0 ? i + 2 : mathEnd + 2;
       case r'$':
-        final mathEnd = _mathEnd(text, i, end);
+        final mathEnd = _mathEnd(text, i, end, lastTicked);
         if (mathEnd == null) {
           hold(i);
           break scan;
@@ -665,8 +746,21 @@ _Shown? _closeInline(String text, int start, int end) {
   );
 }
 
-int _trimEnd(String text, int start, int end) =>
-    start + text.substring(start, end).trimRight().length;
+int _trimEnd(String text, int start, int end) {
+  var i = end;
+  while (i > start && text[i - 1].trim().isEmpty) {
+    i--;
+  }
+  return i;
+}
+
+bool _isBlank(String text, int start, int end) {
+  var i = start;
+  while (i < end && text[i].trim().isEmpty) {
+    i++;
+  }
+  return i == end;
+}
 
 int _find(String text, String pattern, int from, int end) {
   for (var i = from; i + pattern.length <= end; i++) {
@@ -702,7 +796,8 @@ int _bracketStart(String text, int start, _Open bracket) =>
 
 /// The end of the math opened by the dollar at [start], the offset after
 /// the dollar when it is just a dollar, or null while that is undecided.
-int? _mathEnd(String text, int start, int end) {
+/// [lastTicked] is the offset of the last `` `$ `` in [text].
+int? _mathEnd(String text, int start, int end, int lastTicked) {
   final open = _runEnd(text, start, end);
   if (open == end) return null;
   if (open - start > 2) return open;
@@ -711,7 +806,7 @@ int? _mathEnd(String text, int start, int end) {
     return close < 0 ? null : close + 2;
   }
   if (text[open] == '`') {
-    final close = text.indexOf(r'`$', open + 1);
+    final close = open < lastTicked ? text.indexOf(r'`$', open + 1) : -1;
     if (close >= 0 && close + 2 <= end) return close + 2;
     return end - start < _maxHeld ? null : open;
   }
@@ -722,11 +817,12 @@ int? _mathEnd(String text, int start, int end) {
     } else if (text[i] == '`') {
       return open;
     } else if (text[i] == r'$') {
-      // The rules of pandoc: no space before the closing dollar and no
-      // digit after it.
+      // The rules of the parser, except that what follows may still grow.
       if (text[i - 1].trim().isEmpty) return open;
-      if (i + 1 == end) return null;
-      return RegExp(r'\d').hasMatch(text[i + 1]) ? open : i + 1;
+      if (end - i <= 3 && mayBecomeEnding(text.substring(i + 1, end))) {
+        return null;
+      }
+      return mayFollowDollar(text, i + 1) ? i + 1 : open;
     }
   }
   final isText =

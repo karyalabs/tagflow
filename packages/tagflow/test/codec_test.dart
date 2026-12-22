@@ -159,6 +159,26 @@ void main() {
       );
     });
 
+    test('an image size that is not positive and finite', () {
+      for (final (width, path) in [
+        (0, '/body/blocks/0'),
+        (-5, '/body/blocks/0'),
+        (double.infinity, ''),
+      ]) {
+        rejects(
+          envelope([
+            {
+              'type': 'image',
+              'id': 'i',
+              'url': 'https://e.com',
+              'width': width,
+            },
+          ]),
+          path,
+        );
+      }
+    });
+
     test('duplicate ids', () {
       rejects(
         envelope([

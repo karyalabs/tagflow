@@ -6,7 +6,9 @@ part of 'highlighter.dart';
 // so highlighting is linear in the length of the code and the tokens join
 // back to it. There are no regular expressions, so nothing can backtrack.
 
-void _scan(_Grammar grammar, _Sink sink, int start, int end) {
+/// Highlights source[start, end) in [grammar]. [fences] is how many Markdown
+/// fences are around it.
+void _scan(_Grammar grammar, _Sink sink, int start, int end, {int fences = 0}) {
   switch (grammar) {
     case _Lexical():
       _scanLexical(grammar, sink, start, end);
@@ -15,7 +17,7 @@ void _scan(_Grammar grammar, _Sink sink, int start, int end) {
     case _Css():
       _scanCss(sink, start, end);
     case _Markdown():
-      _scanMarkdown(sink, start, end);
+      _scanMarkdown(sink, start, end, fences);
     case _Diff():
       _scanDiff(sink, start, end);
   }
@@ -50,17 +52,30 @@ TokenKind _symbol(int c) {
   return TokenKind.plain;
 }
 
+/// The index of [text] at or after [from], or -1 when there is none that
+/// ends by [end].
+///
+/// Unlike [String.indexOf] it never looks past [end]. Code in one of many
+/// fences of a Markdown document ends long before the document does.
+int _indexOf(String s, String text, int from, int end) {
+  final first = text.codeUnitAt(0);
+  for (var i = from; i + text.length <= end; i++) {
+    if (s.codeUnitAt(i) == first && s.startsWith(text, i)) return i;
+  }
+  return -1;
+}
+
 /// The end of the line at [i]: the index of its line break, or [end].
 int _lineEnd(String s, int i, int end) {
-  final n = s.indexOf('\n', i);
-  return n < 0 || n > end ? end : n;
+  final n = _indexOf(s, '\n', i, end);
+  return n < 0 ? end : n;
 }
 
 /// The index just past [close] at or after [from], or [end] when it is not
 /// found before [end].
 int _past(String s, String close, int from, int end) {
-  final i = s.indexOf(close, from);
-  return i < 0 || i + close.length > end ? end : i + close.length;
+  final i = _indexOf(s, close, from, end);
+  return i < 0 ? end : i + close.length;
 }
 
 /// The index of [char] at or after [from] in the same line, or of the line
@@ -422,8 +437,7 @@ int _tag(_Markup g, _Sink sink, int i, int end) {
     // A stray < ends the tag, so the next one is read as a tag.
     if (c == 0x3C) return j;
     if (c == 0x22 || c == 0x27) {
-      final close = s.indexOf(String.fromCharCode(c), j + 1);
-      final k = close < 0 || close >= end ? end : close + 1;
+      final k = _past(s, String.fromCharCode(c), j + 1, end);
       sink.add(j, k, TokenKind.string);
       j = k;
     } else if (c == 0x3D) {
@@ -457,12 +471,12 @@ int _tag(_Markup g, _Sink sink, int i, int end) {
 /// The index of the `</name` that closes a raw text element, matched
 /// case-insensitively, or [end].
 int _closingTag(String s, String name, int from, int end) {
-  var i = s.indexOf('</', from);
+  var i = _indexOf(s, '</', from, end);
   while (i >= 0 && i + 2 + name.length <= end) {
     if (s.substring(i + 2, i + 2 + name.length).toLowerCase() == name) {
       return i;
     }
-    i = s.indexOf('</', i + 2);
+    i = _indexOf(s, '</', i + 2, end);
   }
   return end;
 }
@@ -570,7 +584,11 @@ void _scanCss(_Sink sink, int start, int end) {
 
 // Markdown, with fenced code highlighted in its own language.
 
-void _scanMarkdown(_Sink sink, int start, int end) {
+/// How many fences deep code is highlighted. Every level reads the code again
+/// to find where its fences close, so this keeps the scan linear.
+const _maxFences = 4;
+
+void _scanMarkdown(_Sink sink, int start, int end, int fences) {
   final s = sink.source;
   var i = start;
   while (i < end) {
@@ -592,11 +610,11 @@ void _scanMarkdown(_Sink sink, int start, int end) {
         }
         close = closeEnd < end ? closeEnd + 1 : end;
       }
-      final grammar = _resolve(info);
+      final grammar = fences < _maxFences ? _resolve(info) : null;
       if (grammar == null) {
         sink.add(next, close, TokenKind.string);
       } else {
-        _scan(grammar, sink, next, close);
+        _scan(grammar, sink, next, close, fences: fences + 1);
       }
       final closeEnd = close < end ? _lineEnd(s, close, end) : end;
       sink.add(close, closeEnd, TokenKind.meta);

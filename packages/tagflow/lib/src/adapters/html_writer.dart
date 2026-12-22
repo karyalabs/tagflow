@@ -30,6 +30,13 @@ enum LinkRel {
 /// smuggle a `javascript:` link or a `data:` image into the output. The
 /// output has no styles and no scripts; style it with the classes below.
 ///
+/// **Math needs a safe typesetter.** The policy does not look inside TeX,
+/// which can hold a link to any URL, such as `\href{javascript:...}{x}`. A
+/// page that shows documents from others and typesets their math must
+/// - with MathJax, load its safe extension (`loader: {load: ['ui/safe']}`),
+///   which rejects `javascript:` and `data:` links but is off by default;
+/// - with KaTeX, leave its `trust` option at the default of `false`.
+///
 /// - paragraphs and headings are `<p>` and `<h1>` to `<h6>`;
 /// - lists are `<ul>` or `<ol start>`; a task list has the class
 ///   `contains-task-list`, and each task is an `<li class="task-list-item">`

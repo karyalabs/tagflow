@@ -65,7 +65,7 @@ b
           ParagraphBlock(
             id: 'b0',
             spans: [
-              Span(r'a$b$c costs $5, [d] and '),
+              Span(r'$b$ costs $5, [d] and '),
               Span('x', marks: const {Mark.math, Mark.code}),
               Span(', '),
               Span('y', marks: const {Mark.math}),
@@ -77,7 +77,7 @@ b
       );
       expect(
         _writer.write(document),
-        'a\\\$b\$c costs \$5, \\[d] and \$x\$, \$`y`\$2\n\n'
+        '\\\$b\$ costs \$5, \\[d] and \$x\$, \$`y`\$2\n\n'
         '\$\$\nz\n\$\$\n',
       );
     });

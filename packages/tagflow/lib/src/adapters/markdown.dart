@@ -1,6 +1,7 @@
 import 'package:collection/collection.dart';
 import 'package:markdown/markdown.dart' as md;
 import 'package:meta/meta.dart';
+import 'package:tagflow/src/adapters/html_tag.dart';
 import 'package:tagflow/src/adapters/inline_memory.dart';
 import 'package:tagflow/src/adapters/math.dart';
 import 'package:tagflow/src/model/blocks.dart';
@@ -16,17 +17,6 @@ const _rawBlockTag = 'x-tagflow-raw-html-block';
 // A `<details>` element folded together from the raw HTML blocks that open
 // and close it and the Markdown blocks between them.
 const _detailsTag = 'x-tagflow-details';
-
-final _detailsToken = RegExp(r'<(/?)details\b([^>]*)>', caseSensitive: false);
-final _summary = RegExp(
-  r'\s*<summary\b[^>]*>([\s\S]*?)</summary\s*>',
-  caseSensitive: false,
-);
-final _openAttribute = RegExp(r'(^|\s)open(\s|=|$)', caseSensitive: false);
-final _htmlTag = RegExp(r'^<(/?)([a-zA-Z][a-zA-Z0-9-]*)([^>]*?)/?>$');
-final _htmlAttribute = RegExp(
-  r"""([a-zA-Z_:][-a-zA-Z0-9_:.]*)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+))""",
-);
 
 /// Inline HTML tags read as marks. Any other inline tag is dropped and the
 /// text around it kept.
@@ -95,10 +85,13 @@ const _tones = {
 ///   [MathBlock], which splits the paragraph around it as an image does. In
 ///   a heading they become a span.
 ///
-/// As in pandoc, `$...$` is math only with no space inside the dollars and
-/// no digit after them, so `$5 and $10` stays text, as does `\$`. A `\[...\]`
-/// in a line of text that holds a single word or is followed by `(`, such
-/// as `\[1\]`, stays an escaped bracket.
+/// `$...$` is math only with no space just inside the dollars and no ASCII
+/// letter, digit or `{` right after them, so `$5 and $10`,
+/// `$HOME/bin:$PATH` and `$AAPL/$TSLA` stay text, as does `\$`. The endings
+/// `th`, `st`, `nd`, `rd` and `s` may follow, as in `$n$th` and "the
+/// `$x_i$s", and so may anything else, as in `$x$-axis`. A `\[...\]` in a
+/// line of text that holds a single word or is followed by `(`, such as
+/// `\[1\]`, stays an escaped bracket.
 ///
 /// Raw HTML is read where Markdown authors and models commonly use it:
 ///
@@ -106,10 +99,14 @@ const _tones = {
 ///   Markdown between the opening and closing tags as its content;
 /// - inline `<b>`, `<i>`, `<u>`, `<s>`, `<sup>`, `<sub>`, `<kbd>` and their
 ///   synonyms become marks, `<br>` a line break, `<a href>` a link and
-///   `<img src>` an image, all under the policy.
+///   `<img src>` an image, all under the policy;
+/// - the images in a block of other HTML, such as the
+///   `<p align="center"><img ...></p>` at the top of a README, are kept, and
+///   the rest of the block is dropped.
 ///
 /// Other raw HTML is dropped, keeping the text between inline tags, or kept
-/// as a [ContentPolicy.placeholder] with source `html` for a block.
+/// as a [ContentPolicy.placeholder] with source `html` for a block. A tag
+/// whose name is no HTML element, as in `List<int>`, is text.
 ///
 /// Every link and image URL goes through [policy]: a rejected link keeps its
 /// text, a rejected image becomes a placeholder or disappears. The policy's
@@ -194,7 +191,9 @@ md.Document _document({required bool math}) => md.Document(
     // Before everything else, so that TeX is never read as Markdown.
     if (math)
       for (final delimiter in MathDelimiter.values) InlineMathSyntax(delimiter),
+    _CodeSpanSyntax(),
     _RawInlineHtmlSyntax(),
+    _ImageSyntax(),
   ],
   encodeHtml: false,
 );
@@ -238,22 +237,38 @@ List<List<md.Node>> _foldDetails(
       continue;
     }
     final html = (node as md.Element).attributes['html']!;
+    final tags = HtmlTag.allIn(html).toList();
+    final lastSummaryEnd = tags.lastIndexWhere(
+      (tag) => tag.name == 'summary' && tag.isClosing,
+    );
     var rest = 0;
-    for (final token in _detailsToken.allMatches(html)) {
-      // A tag inside a summary is part of it.
-      if (token.start < rest) continue;
-      addMarkdown(html.substring(rest, token.start));
-      rest = token.end;
-      if (token[1]!.isNotEmpty) {
+    for (var i = 0; i < tags.length; i++) {
+      final tag = tags[i];
+      if (tag.name != 'details') continue;
+      addMarkdown(html.substring(rest, tag.start));
+      rest = tag.end;
+      if (tag.isClosing) {
         // A stray closing tag closes nothing.
         if (open.isNotEmpty) open.removeLast();
         continue;
       }
       final details = md.Element(_detailsTag, [])
-        ..attributes['open'] = '${_openAttribute.hasMatch(token[2]!)}';
-      if (_summary.matchAsPrefix(html, rest) case final summary?) {
-        details.attributes['summary'] = summary[1]!;
-        rest = summary.end;
+        ..attributes['open'] = '${tag.attributes.containsKey('open')}';
+      final summary = i + 1 < lastSummaryEnd ? tags[i + 1] : null;
+      if (summary != null &&
+          summary.name == 'summary' &&
+          !summary.isClosing &&
+          html.substring(rest, summary.start).trim().isEmpty) {
+        // A tag inside a summary, even one of details, is part of it.
+        i += 2;
+        while (tags[i].name != 'summary' || !tags[i].isClosing) {
+          i++;
+        }
+        details.attributes['summary'] = html.substring(
+          summary.end,
+          tags[i].start,
+        );
+        rest = tags[i].end;
       }
       // Added while open, so an unclosed element still shows.
       add(details);
@@ -267,7 +282,7 @@ List<List<md.Node>> _foldDetails(
 bool _hasDetails(md.Node node) =>
     node is md.Element &&
     node.tag == _rawBlockTag &&
-    _detailsToken.hasMatch(node.attributes['html'] ?? '');
+    HtmlTag.allIn(node.attributes['html']!).any((tag) => tag.name == 'details');
 
 /// Groups loose inline nodes (as in a tight list item) into paragraphs so
 /// that every entry is one block-level node.
@@ -338,6 +353,11 @@ final class _Builder {
       return list == null ? const [] : block(list, id, depth);
     }
     if (tag == _rawBlockTag) {
+      final images = [
+        for (final tag in HtmlTag.allIn(node.attributes['html']!))
+          if (tag.name == 'img' && !tag.isClosing) _imageNode(tag),
+      ];
+      if (images.isNotEmpty) return _paragraph(images, id, depth);
       if (!_admit(depth)) return _rejected(id, depth);
       final placeholder = policy.placeholder(id: id, source: 'html');
       return placeholder == null ? const [] : [placeholder];
@@ -472,32 +492,42 @@ final class _Builder {
       headerRows: headerRows,
       rows: [
         for (final (r, row) in rows.indexed)
-          [
-            for (var c = 0; c < columns.length; c++)
-              _cell(
-                row.children?.whereType<md.Element>().elementAtOrNull(c),
-                '$id.$r.$c',
-                depth + 1,
-              ),
-          ],
+          _row(row, columns.length, '$id.$r', depth + 1),
       ],
     );
   }
 
-  TableCell _cell(md.Element? node, String id, int depth) =>
-      TableCell(children: _paragraph(node?.children ?? const [], id, depth));
+  List<TableCell> _row(md.Element row, int columns, String id, int depth) {
+    final cells = [...?row.children?.whereType<md.Element>()];
+    return [
+      for (var c = 0; c < columns; c++)
+        TableCell(
+          children: _paragraph(
+            cells.elementAtOrNull(c)?.children ?? const [],
+            '$id.$c',
+            depth,
+            firstId: '$id.$c.0',
+          ),
+        ),
+    ];
+  }
 
   /// A paragraph of [nodes], split around any images and display math in
-  /// it. The first piece takes [id]; later pieces extend it (`$id.1`,
-  /// `$id.2`, ...).
-  List<Block> _paragraph(List<md.Node> nodes, String id, int depth) {
+  /// it. The first piece takes [firstId], or [id] without one; later pieces
+  /// extend [id] (`$id.1`, `$id.2`, ...).
+  List<Block> _paragraph(
+    List<md.Node> nodes,
+    String id,
+    int depth, {
+    String? firstId,
+  }) {
     final pieces = <Object>[];
-    final spans = <Span>[];
+    final spans = _SpanBuffer();
     void flush() {
-      if (spans.any((span) => span.text.trim().isNotEmpty)) {
-        pieces.add(_trim(spans));
+      final taken = spans.take();
+      if (taken.any((span) => span.text.trim().isNotEmpty)) {
+        pieces.add(_trim(taken));
       }
-      spans.clear();
     }
 
     _inline(nodes, const {}, null, spans, (block) {
@@ -508,7 +538,7 @@ final class _Builder {
 
     final blocks = <Block>[];
     for (final (index, piece) in pieces.indexed) {
-      final pieceId = index == 0 ? id : '$id.$index';
+      final pieceId = index == 0 ? firstId ?? id : '$id.$index';
       if (!_admit(depth)) {
         blocks.addAll(_rejected(pieceId, depth));
       } else if (piece is md.Element) {
@@ -530,19 +560,18 @@ final class _Builder {
   }
 
   List<Span> _spans(List<md.Node> nodes) {
-    final spans = <Span>[];
+    final spans = _SpanBuffer();
     _inline(nodes, const {}, null, spans, null);
-    return _trim(spans);
+    return _trim(spans.take());
   }
 
-  /// Appends the spans of [nodes] to [out], merging neighbours with the same
-  /// marks and link, except math. Images and display math go to [onBlock];
-  /// when it is null they become their alt text and a span.
+  /// Adds the text of [nodes] to [out]. Images and display math go to
+  /// [onBlock]; when it is null they become their alt text and a span.
   void _inline(
     List<md.Node> nodes,
     Set<Mark> marks,
     Uri? link,
-    List<Span> out,
+    _SpanBuffer out,
     void Function(md.Element block)? onBlock,
   ) {
     // Marks and a link opened by raw HTML tags among [nodes], which apply
@@ -559,21 +588,7 @@ final class _Builder {
     }
 
     void add(String text) {
-      if (text.isEmpty || hidden > 0) return;
-      final last = out.lastOrNull;
-      if (last != null &&
-          !last.has(Mark.math) &&
-          last.link == target &&
-          last.marks.length == current.length &&
-          last.marks.containsAll(current)) {
-        out[out.length - 1] = Span(
-          last.text + text,
-          marks: current,
-          link: target,
-        );
-      } else {
-        out.add(Span(text, marks: current, link: target));
-      }
+      if (hidden == 0) out.add(text, current, target);
     }
 
     void image(md.Element node) {
@@ -606,23 +621,15 @@ final class _Builder {
             onBlock(node);
           } else {
             // As in a code span, a line break in the source is a space.
-            out.add(
-              Span(
-                tex.replaceAll('\n', ' '),
-                marks: {...current, Mark.math},
-                link: target,
-              ),
-            );
+            out.addMath(tex.replaceAll('\n', ' '), current, target);
           }
         case 'input':
           // Task checkboxes are read from the list item.
           break;
         case _rawInlineTag:
-          final tag = _htmlTag.firstMatch(node.attributes['html'] ?? '');
+          final tag = HtmlTag.readAt(node.attributes['html']!, 0);
           if (tag == null) break;
-          final closing = tag[1]!.isNotEmpty;
-          final name = tag[2]!.toLowerCase();
-          final attributes = _attributes(tag[3]!);
+          final HtmlTag(:name, isClosing: closing) = tag;
           switch (name) {
             case 'script' || 'style':
               if (!closing) {
@@ -633,12 +640,12 @@ final class _Builder {
             case 'br' when !closing:
               add('\n');
             case 'img' when !closing:
-              image(md.Element.empty('img')..attributes.addAll(attributes));
+              image(_imageNode(tag));
             case 'a' when closing:
               if (htmlLinks.isNotEmpty) htmlLinks.removeLast();
             case 'a':
               // A rejected link keeps its text.
-              final href = attributes['href'];
+              final href = tag.attributes['href'];
               htmlLinks.add(href == null ? null : policy.link(href));
             case _ when _htmlMarks.containsKey(name):
               if (!closing) {
@@ -687,48 +694,85 @@ final class _Builder {
   }
 }
 
-/// The attributes of a raw HTML tag, with the common character references
-/// decoded.
-Map<String, String> _attributes(String source) => {
-  for (final match in _htmlAttribute.allMatches(source))
-    match[1]!.toLowerCase(): (match[2] ?? match[3] ?? match[4]!)
-        .replaceAll('&quot;', '"')
-        .replaceAll('&#39;', "'")
-        .replaceAll('&lt;', '<')
-        .replaceAll('&gt;', '>')
-        .replaceAll('&amp;', '&'),
-};
+/// Collects text into spans, merging neighbours with the same marks and
+/// link, except math.
+final class _SpanBuffer {
+  final _spans = <Span>[];
+
+  // The last span, whose text can still grow. Joining strings piece by piece
+  // would take quadratic time in a long paragraph.
+  final _text = StringBuffer();
+  Set<Mark> _marks = const {};
+  Uri? _link;
+
+  void add(String text, Set<Mark> marks, Uri? link) {
+    if (text.isEmpty) return;
+    if (link != _link || !const SetEquality<Mark>().equals(marks, _marks)) {
+      _finish();
+      _marks = marks;
+      _link = link;
+    }
+    _text.write(text);
+  }
+
+  void addMath(String tex, Set<Mark> marks, Uri? link) {
+    _finish();
+    _spans.add(Span(tex, marks: {...marks, Mark.math}, link: link));
+  }
+
+  void _finish() {
+    if (_text.isEmpty) return;
+    _spans.add(Span('$_text', marks: _marks, link: _link));
+    _text.clear();
+  }
+
+  /// The spans added since the last call.
+  List<Span> take() {
+    _finish();
+    final spans = [..._spans];
+    _spans.clear();
+    return spans;
+  }
+}
+
+/// The Markdown image that the `img` [tag] stands for.
+md.Element _imageNode(HtmlTag tag) =>
+    md.Element.empty('img')..attributes.addAll(tag.attributes);
 
 /// Removes the leading and trailing whitespace of a run of [spans], keeping
 /// hard line breaks inside it. Math is kept as it is.
 List<Span> _trim(List<Span> spans) {
-  final result = [...spans];
-  while (result.isNotEmpty) {
-    final first = result.first;
-    if (first.has(Mark.math)) break;
-    final text = first.text.replaceFirst(RegExp(r'^[ \t]+'), '');
-    if (text.isNotEmpty) {
-      result[0] = Span(text, marks: first.marks, link: first.link);
-      break;
+  Span trimmed(Span span, {bool start = false, bool end = false}) {
+    final text = span.text;
+    var from = 0;
+    var to = text.length;
+    while (start && from < to && _isBlank(text[from])) {
+      from++;
     }
-    result.removeAt(0);
-  }
-  while (result.isNotEmpty) {
-    final last = result.last;
-    if (last.has(Mark.math)) break;
-    final text = last.text.replaceFirst(RegExp(r'[ \t]+$'), '');
-    if (text.isNotEmpty) {
-      result[result.length - 1] = Span(
-        text,
-        marks: last.marks,
-        link: last.link,
-      );
-      break;
+    while (end && to > from && _isBlank(text[to - 1])) {
+      to--;
     }
-    result.removeLast();
+    return to - from == text.length
+        ? span
+        : Span(text.substring(from, to), marks: span.marks, link: span.link);
   }
-  return result;
+
+  bool isBlank(Span span) =>
+      !span.has(Mark.math) && trimmed(span, start: true).text.isEmpty;
+
+  final first = spans.indexWhere((span) => !isBlank(span));
+  if (first < 0) return const [];
+  final last = spans.lastIndexWhere((span) => !isBlank(span));
+  return [
+    for (var i = first; i <= last; i++)
+      if (spans[i].has(Mark.math))
+        spans[i]
+      else
+        trimmed(spans[i], start: i == first, end: i == last),
+  ];
 }
+
+bool _isBlank(String char) => char == ' ' || char == '\t';
 
 bool _isCheckbox(md.Node? node) =>
     node is md.Element &&
@@ -751,7 +795,16 @@ ColumnAlignment _alignment(md.Element cell) {
   };
 }
 
+/// Reads inline tags. Tags of no HTML element are left to the parser, which
+/// keeps them as text.
 final class _RawInlineHtmlSyntax extends md.InlineHtmlSyntax {
+  @override
+  bool tryMatch(md.InlineParser parser, [int? startMatchPos]) {
+    final name = HtmlTag.nameAt(parser.source, startMatchPos ?? parser.pos);
+    return (name == null || isHtmlElement(name)) &&
+        super.tryMatch(parser, startMatchPos);
+  }
+
   @override
   bool onMatch(md.InlineParser parser, Match match) {
     parser.addNode(
@@ -766,7 +819,95 @@ final class _RawHtmlBlockSyntax extends md.HtmlBlockSyntax {
 
   @override
   md.Node parse(md.BlockParser parser) {
+    if (startsUnknownTag(parser.current.content)) {
+      // Declining would leave the block to the parser's own HTML syntax,
+      // which does not read the Markdown in it. A paragraph is null only
+      // before a setext underline, which counts only after the parser's own
+      // paragraphs.
+      return const md.ParagraphSyntax().parse(parser)!;
+    }
     final html = (super.parse(parser) as md.Text).text;
     return md.Element.empty(_rawBlockTag)..attributes['html'] = html;
   }
+}
+
+/// Keeps the description of an image as text. The syntax it extends escapes
+/// quotes and angle brackets for HTML, whatever `encodeHtml` says.
+final class _ImageSyntax extends md.ImageSyntax {
+  @override
+  md.Element createNode(
+    String destination,
+    String? title, {
+    required List<md.Node> Function() getChildren,
+  }) {
+    final children = getChildren();
+    final alt = StringBuffer();
+    for (final child in children) {
+      alt.write(switch (child) {
+        md.Element(tag: 'img', attributes: {'alt': final alt}) => alt,
+        _ => child.textContent,
+      });
+    }
+    return super.createNode(destination, title, getChildren: () => children)
+      ..attributes['alt'] = '$alt';
+  }
+}
+
+/// Reads code spans in linear time.
+///
+/// The parser's own syntax searches the rest of the text for the end of
+/// every run of backticks, which takes minutes for many runs of different
+/// lengths.
+final class _CodeSpanSyntax extends md.InlineSyntax {
+  _CodeSpanSyntax() : super('`+', startCharacter: 0x60);
+
+  // For every run of backticks in `_source`, by its offset, where the next
+  // run of the same length starts.
+  String? _source;
+  Map<int, int> _closers = const {};
+
+  @override
+  bool tryMatch(md.InlineParser parser, [int? startMatchPos]) {
+    final source = parser.source;
+    final start = startMatchPos ?? parser.pos;
+    // After an escaped backtick, the rest of the run opens nothing.
+    if (source[start] != '`' || start > 0 && source[start - 1] == '`') {
+      return false;
+    }
+    if (!identical(source, _source)) {
+      _source = source;
+      _closers = _closersIn(source);
+    }
+    final length = pattern.matchAsPrefix(source, start)!.end - start;
+    final close = _closers[start];
+    if (close == null) {
+      parser.advanceBy(length);
+      return true;
+    }
+    var code = source.substring(start + length, close).replaceAll('\n', ' ');
+    // One space at each end only keeps backticks apart, as in `` ` ``.
+    if (code.startsWith(' ') && code.endsWith(' ') && code.trim().isNotEmpty) {
+      code = code.substring(1, code.length - 1);
+    }
+    parser
+      ..writeText()
+      ..addNode(md.Element.text('code', code))
+      ..consume(close + length - start);
+    return true;
+  }
+
+  Map<int, int> _closersIn(String source) {
+    final closers = <int, int>{};
+    final open = <int, int>{};
+    for (final run in pattern.allMatches(source)) {
+      final length = run.end - run.start;
+      if (open[length] case final start?) closers[start] = run.start;
+      open[length] = run.start;
+    }
+    return closers;
+  }
+
+  @override
+  bool onMatch(md.InlineParser parser, Match match) =>
+      throw UnsupportedError('tryMatch does the matching');
 }

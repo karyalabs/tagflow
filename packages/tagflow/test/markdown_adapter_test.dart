@@ -119,6 +119,16 @@ void main() {
         ParagraphBlock(id: 'b0.2', spans: [Span('after')]),
       ],
     ),
+    'image description with quotes and angle brackets': (
+      '![a > "b" &amp;gt;](https://x.dev/a.png)',
+      [
+        ImageBlock(
+          id: 'b0',
+          url: Uri.parse('https://x.dev/a.png'),
+          alt: 'a > "b" &gt;',
+        ),
+      ],
+    ),
     'table with alignments': (
       '| a | b | c |\n|:--|:-:|--:|\n| 1 | **2** | 3 |',
       [
@@ -132,19 +142,19 @@ void main() {
           headerRows: 1,
           rows: [
             [
-              TableCell.text(id: 'b0.0.0', spans: [Span('a')]),
-              TableCell.text(id: 'b0.0.1', spans: [Span('b')]),
-              TableCell.text(id: 'b0.0.2', spans: [Span('c')]),
+              TableCell.text(id: 'b0.0.0.0', spans: [Span('a')]),
+              TableCell.text(id: 'b0.0.1.0', spans: [Span('b')]),
+              TableCell.text(id: 'b0.0.2.0', spans: [Span('c')]),
             ],
             [
-              TableCell.text(id: 'b0.1.0', spans: [Span('1')]),
+              TableCell.text(id: 'b0.1.0.0', spans: [Span('1')]),
               TableCell.text(
-                id: 'b0.1.1',
+                id: 'b0.1.1.0',
                 spans: [
                   Span('2', marks: const {Mark.strong}),
                 ],
               ),
-              TableCell.text(id: 'b0.1.2', spans: [Span('3')]),
+              TableCell.text(id: 'b0.1.2.0', spans: [Span('3')]),
             ],
           ],
         ),
@@ -292,6 +302,62 @@ void main() {
         ),
       ],
     ),
+    'images in raw HTML blocks, outside comments': (
+      '<img src="https://x.dev/i.png" alt="a > b">\n\n'
+          '<p align="center">\n<!-- <img src="https://x.dev/old.png"> -->\n'
+          '<a href="https://x.dev"><img src="https://x.dev/i.png"></a>\n'
+          '<img src="https://x.dev/i.png"><img src="data:image/png;x">\n</p>',
+      [
+        ImageBlock(
+          id: 'b0',
+          url: Uri.parse('https://x.dev/i.png'),
+          alt: 'a > b',
+        ),
+        ImageBlock(id: 'b1', url: Uri.parse('https://x.dev/i.png')),
+        ImageBlock(id: 'b1.1', url: Uri.parse('https://x.dev/i.png')),
+      ],
+    ),
+    'attributes with a quoted > and character references': (
+      '<a title="a > b" href="https://x.dev?a&#61;1&copy=2">x</a> '
+          '<a href="javascript&colon;y">y</a><a href="java&#x73;cript:z">z</a>',
+      [
+        ParagraphBlock(
+          id: 'b0',
+          spans: [
+            Span('x', link: Uri.parse('https://x.dev?a=1&copy=2')),
+            Span(' yz'),
+          ],
+        ),
+      ],
+    ),
+    'tags of no HTML element as text': (
+      '<think>\nVec<T> and *List<int>*\n</think>',
+      [
+        ParagraphBlock(
+          id: 'b0',
+          spans: [
+            Span('<think> Vec<T> and '),
+            Span('List<int>', marks: const {Mark.emphasis}),
+            Span(' </think>'),
+          ],
+        ),
+      ],
+    ),
+    'code spans with runs of backticks and spaces': (
+      '`` a`b `` ` `` ` ``` `c`',
+      [
+        ParagraphBlock(
+          id: 'b0',
+          spans: [
+            Span('a`b', marks: const {Mark.code}),
+            Span(' '),
+            Span('``', marks: const {Mark.code}),
+            Span(' ``` '),
+            Span('c', marks: const {Mark.code}),
+          ],
+        ),
+      ],
+    ),
     'empty input': ('', <Block>[]),
   };
 
@@ -338,6 +404,21 @@ void main() {
           Span(r'$x$ is $5 or $10, US$5-$10, $ x $, $PATH or '),
           Span(r'$HOME', marks: const {Mark.code}),
           Span(r', $$ to $$$.'),
+        ]),
+      ],
+      r'$HOME/bin:$PATH, $AAPL/$TSLA, $a/${b}, $n$the': [
+        p([Span(r'$HOME/bin:$PATH, $AAPL/$TSLA, $a/${b}, $n$the')]),
+      ],
+      r'$x$-axis, $n$th, $k$s, $x$是': [
+        p([
+          tex('x'),
+          Span('-axis, '),
+          tex('n'),
+          Span('th, '),
+          tex('k'),
+          Span('s, '),
+          tex('x'),
+          Span('是'),
         ]),
       ],
       r'see \[1\], \[a b\](x), \(y': [

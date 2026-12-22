@@ -1,10 +1,14 @@
 import 'dart:convert';
+import 'dart:math';
 
 import 'package:collection/collection.dart';
 import 'package:html/dom.dart' as dom;
 import 'package:html/parser.dart' as html_parser;
+import 'package:kiso/kiso.dart';
 import 'package:meta/meta.dart';
+import 'package:tagflow/src/adapters/html_tag.dart';
 import 'package:tagflow/src/adapters/math.dart';
+import 'package:tagflow/src/json/checks.dart';
 import 'package:tagflow/src/model/blocks.dart';
 import 'package:tagflow/src/model/document.dart';
 import 'package:tagflow/src/model/span.dart';
@@ -36,13 +40,17 @@ import 'package:tagflow/src/policy/content_policy.dart';
 ///   the policy like a decoded one.
 ///
 /// Paragraphs of only spaces, `&nbsp;` and `<br>` are dropped, and a
-/// definition term (`dt`) becomes a bold paragraph.
+/// definition term (`dt`) becomes a bold paragraph. The model has no merged
+/// table cells, so the slots that a `colspan` or `rowspan` covers become
+/// empty cells and every cell stays in its column.
 ///
 /// Every link and image goes through [policy], and the document honors its
 /// depth and size limits. Block ids come from an element's `id` attribute
 /// when it is present and unique, and otherwise from the block's position,
 /// such as `b0` for the first top-level block and `b0.1` for the second
-/// block inside it.
+/// block inside it. The `id` of a wrapper such as a `section` or `div` goes
+/// to the first block in it that has none of its own, so that links to it
+/// keep working.
 @immutable
 final class HtmlAdapter {
   /// Creates an HTML adapter that applies [policy] and removes the content
@@ -81,7 +89,7 @@ final class HtmlAdapter {
   ///
   /// Only the body is read, so a full document's `head` is ignored.
   TagflowDocument parse(String html) {
-    final body = html_parser.parse(html).body;
+    final body = html_parser.parse(_withoutDeepTags(html)).body;
     if (body == null) return TagflowDocument.empty();
     return TagflowDocument(blocks: _Reader(this).read(body));
   }
@@ -143,6 +151,74 @@ const _markTags = {
 /// depth does not limit. Content nested deeper than this is dropped.
 const _maxElementDepth = 512;
 
+/// How many elements may be open at once when the HTML is parsed, enough for
+/// markup that forgets to close thousands of them.
+///
+/// The parser goes through all open elements at every block element, so
+/// 100 KB of nested `div`s would keep it busy for minutes.
+const _maxOpenElements = 2048;
+
+/// [html] without the tags of elements that nest too deeply.
+///
+/// Elements that end without an end tag, such as `p`, `li` and `br`, are not
+/// counted.
+String _withoutDeepTags(String html) {
+  StringBuffer? kept;
+  var written = 0;
+  final open = <String>[];
+  final counts = <String, int>{};
+  for (final tag in HtmlTag.allIn(html)) {
+    final name = tag.name;
+    if (!_nesting.contains(name)) continue;
+    final count = counts[name] ?? 0;
+    if (!tag.isClosing) {
+      open.add(name);
+      counts[name] = count + 1;
+      if (open.length <= _maxOpenElements) continue;
+    } else {
+      if (count == 0) continue;
+      // An end tag closes everything opened inside its element.
+      String closed;
+      do {
+        closed = open.removeLast();
+        counts[closed] = counts[closed]! - 1;
+      } while (closed != name);
+      if (open.length < _maxOpenElements) continue;
+    }
+    (kept ??= StringBuffer()).write(html.substring(written, tag.start));
+    written = tag.end;
+  }
+  return kept == null ? html : '$kept${html.substring(written)}';
+}
+
+/// The elements that nest, and stay open until their end tag.
+const _nesting = {
+  'address',
+  'article',
+  'aside',
+  'blockquote',
+  'center',
+  'del',
+  'details',
+  'div',
+  'dl',
+  'fieldset',
+  'figure',
+  'footer',
+  'header',
+  'ins',
+  'label',
+  'main',
+  'nav',
+  'ol',
+  'section',
+  'span',
+  'sub',
+  'summary',
+  'sup',
+  'ul',
+};
+
 /// The shape of a generated id, reserved so authored ids never collide with
 /// one. `HtmlWriter` leaves ids of this shape out of its output.
 @internal
@@ -152,6 +228,18 @@ final generatedBlockId = RegExp(r'^b\d+(\.\d+)*$');
 final _whitespace = RegExp('[ \t\n\r\f]+');
 
 final _dimension = RegExp(r'^\s*(\d+(?:\.\d+)?)');
+
+// More digits than any limit on spans, and few enough to parse.
+final _digits = RegExp(r'^\s*\+?(\d{1,9})');
+
+/// The most columns one cell fills, from the HTML specification.
+const _maxColumnSpan = 1000;
+
+/// The most slots a table may have, as in Markdown tables.
+///
+/// A few bytes of `colspan` or one long row make thousands of slots, so this
+/// is what keeps the table in proportion to its source.
+const _maxSlots = 0x40000;
 
 final class _Style {
   const _Style(this.marks, this.link);
@@ -237,10 +325,32 @@ final class _Scope {
 }
 
 final class _Run {
-  _Run(String text, this.style) : text = StringBuffer(text);
+  _Run(this.style);
 
-  final StringBuffer text;
+  final _text = StringBuffer();
   final _Style style;
+
+  /// Whether the text ends in a space. It is kept out of [_text], so that
+  /// it can still be dropped without copying the text.
+  bool _endsInSpace = false;
+
+  void write(String text) {
+    if (_endsInSpace) _text.write(' ');
+    _endsInSpace = text.endsWith(' ');
+    _text.write(_endsInSpace ? text.substring(0, text.length - 1) : text);
+  }
+
+  /// Drops the space at the end. Returns whether that leaves no text.
+  bool trimEnd() {
+    _endsInSpace = false;
+    return _text.isEmpty;
+  }
+
+  Span toSpan() => Span(
+    '$_text${_endsInSpace ? ' ' : ''}',
+    marks: style.marks,
+    link: style.link,
+  );
 
   bool get isMath => style.marks.contains(Mark.math);
 
@@ -276,38 +386,27 @@ final class _Spans {
   void math(String tex, _Style style) {
     if (tex.isEmpty) return;
     _skipSpace = false;
-    _runs.add(_Run(tex.replaceAll('\n', ' '), style.mark(Mark.math)));
+    _runs.add(_Run(style.mark(Mark.math))..write(tex.replaceAll('\n', ' ')));
   }
 
   void _append(String text, _Style style) {
     if (_runs.lastOrNull case final last?
         when !last.isMath && last.sameStyle(style)) {
-      last.text.write(text);
+      last.write(text);
     } else {
-      _runs.add(_Run(text, style));
+      _runs.add(_Run(style)..write(text));
     }
   }
 
   void _trimTrailing() {
-    while (_runs.isNotEmpty) {
-      final last = _runs.last;
-      if (last.isMath) return;
-      final text = last.text.toString();
-      if (!text.endsWith(' ')) return;
-      last.text
-        ..clear()
-        ..write(text.substring(0, text.length - 1));
-      if (last.text.isNotEmpty) return;
+    while (_runs.isNotEmpty && !_runs.last.isMath && _runs.last.trimEnd()) {
       _runs.removeLast();
     }
   }
 
   List<Span> take() {
     _trimTrailing();
-    final spans = [
-      for (final run in _runs)
-        Span('${run.text}', marks: run.style.marks, link: run.style.link),
-    ];
+    final spans = [for (final run in _runs) run.toSpan()];
     _runs.clear();
     _skipSpace = true;
     return spans;
@@ -337,6 +436,9 @@ final class _Reader {
   final HtmlAdapter adapter;
   final _authoredIds = <String>{};
   int _budget;
+
+  /// The id of the wrapper being read, until a block in it takes it.
+  String? _wrapperId;
 
   ContentPolicy get policy => adapter.policy;
 
@@ -387,20 +489,46 @@ final class _Reader {
     }
     if (_budget <= 0) return;
     _budget--;
-    final block = build(_id(element, path), scope.inner(path));
+    final wrapperId = _wrapperId;
+    final id = _id(element, path);
+    final block = build(id, scope.inner(path));
     if (block == null) {
       _budget++;
+      _authoredIds.remove(id);
+      _wrapperId = wrapperId;
     } else {
       scope.blocks.add(block);
     }
   }
 
+  /// The id of the next block, read from [element] and placed at [path].
   String _id(dom.Element? element, String path) {
-    final authored = element?.attributes['id']?.trim();
-    if (authored == null || authored.isEmpty) return path;
+    final id = _authoredId(element) ?? _wrapperId ?? path;
+    // The first block in a wrapper is the only one that stands for it.
+    _wrapperId = null;
+    if (id != path) _authoredIds.add(id);
+    return id;
+  }
+
+  /// The `id` attribute of [element], when a block can have it.
+  String? _authoredId(dom.Element? element) {
+    final id = element?.attributes['id']?.trim() ?? '';
     // Generated ids are reserved, so a later block can always use its own.
-    if (generatedBlockId.hasMatch(authored)) return path;
-    return _authoredIds.add(authored) ? authored : path;
+    return id.isEmpty ||
+            generatedBlockId.hasMatch(id) ||
+            _authoredIds.contains(id)
+        ? null
+        : id;
+  }
+
+  /// Runs [read], which reads the content of [wrapper], an element that is
+  /// no block of its own, so that the first block in it can take its id.
+  void _inWrapper(dom.Element wrapper, void Function() read) {
+    final outer = _wrapperId;
+    _wrapperId = _authoredId(wrapper) ?? outer;
+    read();
+    // Without a block inside, the next one is still the first of `outer`.
+    if (_wrapperId != null) _wrapperId = outer;
   }
 
   /// Keeps a placeholder for [element] when the policy keeps them.
@@ -537,12 +665,16 @@ final class _Reader {
         // The model has no definition list: a term becomes a bold
         // paragraph and its description the paragraphs that follow.
         text.flush();
-        children(style.mark(Mark.strong));
-        text.flush();
+        _inWrapper(node, () {
+          children(style.mark(Mark.strong));
+          text.flush();
+        });
       case _ when _blockTransparent.contains(tag):
         text.flush();
-        children(style);
-        text.flush();
+        _inWrapper(node, () {
+          children(style);
+          text.flush();
+        });
       default:
         children(style);
     }
@@ -640,44 +772,35 @@ final class _Reader {
     for (final caption in table.children) {
       if (caption.localName == 'caption') _flow(caption.nodes, scope, level);
     }
-    final head = <dom.Element>[];
-    final body = <dom.Element>[];
-    final foot = <dom.Element>[];
+    // The groups of rows, which no cell reaches out of.
+    final head = <List<dom.Element>>[];
+    final body = <List<dom.Element>>[];
+    final foot = <List<dom.Element>>[];
     for (final child in table.children) {
-      switch (child.localName) {
-        case 'thead':
-          head.addAll(child.children.where((row) => row.localName == 'tr'));
-        case 'tfoot':
-          foot.addAll(child.children.where((row) => row.localName == 'tr'));
-        case 'tbody':
-          body.addAll(child.children.where((row) => row.localName == 'tr'));
-        case 'tr':
-          body.add(child);
-      }
+      final group = switch (child.localName) {
+        'thead' => head,
+        // The parser puts rows without a group into a `tbody`.
+        'tbody' => body,
+        'tfoot' => foot,
+        _ => null,
+      };
+      group?.add([
+        for (final row in child.children)
+          if (row.localName == 'tr') row,
+      ]);
     }
-    final rows = [...head, ...body, ...foot];
+    final groups = [...head, ...body, ...foot];
+    final rows = groups.flattened.toList();
     if (rows.isEmpty) return;
 
     _add(scope, table, (id, inner) {
-      // `colspan` and `rowspan` are ignored, a deviation from the HTML table
-      // model: every cell fills one slot, and short rows are padded with
-      // empty cells.
-      final cells = [
-        for (final (r, row) in rows.indexed)
-          [
-            for (final (c, cell) in _cells(row).indexed)
-              TableCell(
-                children: _cell(
-                  cell,
-                  _Scope('${inner.path}.$r.$c', inner.depth),
-                  level,
-                ),
-              ),
-          ],
-      ];
-      final width = cells.map((row) => row.length).max;
+      var grid = _spannedGrid(groups) ?? rows.map(_cells).toList();
+      final width = grid.map((row) => row.length).max;
       if (width == 0) return null;
-      var headerRows = head.length;
+      // One long row makes every other row as long, so a table ends where it
+      // has too many slots, as GitHub's Markdown tables do.
+      grid = grid.take(max(1, _maxSlots ~/ width)).toList();
+      var headerRows = head.flattened.length;
       if (head.isEmpty) {
         // Without a `thead`, leading rows of only `th` cells are headers.
         headerRows = rows.takeWhile((row) {
@@ -686,19 +809,31 @@ final class _Reader {
               cells.every((cell) => cell.localName == 'th');
         }).length;
       }
-      final first = _cells(rows.first);
+      final first = grid.first;
+      final empty = TableCell(children: const []);
+      // A cell that fills several slots is read in the first one.
+      final seen = <dom.Element>{};
       return TableBlock(
         id: id,
         columns: [
           for (var c = 0; c < width; c++) _alignment(first.elementAtOrNull(c)),
         ],
-        headerRows: headerRows,
+        headerRows: min(headerRows, grid.length),
         rows: [
-          for (final row in cells)
+          for (final (r, row) in grid.indexed)
             [
-              ...row,
-              for (var i = row.length; i < width; i++)
-                TableCell(children: const []),
+              for (final (c, cell) in row.indexed)
+                if (cell != null && seen.add(cell))
+                  TableCell(
+                    children: _cell(
+                      cell,
+                      _Scope('${inner.path}.$r.$c', inner.depth),
+                      level,
+                    ),
+                  )
+                else
+                  empty,
+              for (var i = row.length; i < width; i++) empty,
             ],
         ],
       );
@@ -709,6 +844,60 @@ final class _Reader {
     for (final cell in row.children)
       if (cell.localName == 'td' || cell.localName == 'th') cell,
   ];
+
+  /// The cell that fills each slot of the rows in [groups], or null for a
+  /// slot that none does.
+  ///
+  /// Follows the HTML table model, except that a cell takes the slots it
+  /// shares with one reaching down from above. Returns null, so that the
+  /// spans are ignored, when they make a table of more than [_maxSlots].
+  List<List<dom.Element?>>? _spannedGrid(List<List<dom.Element>> groups) {
+    final grid = <List<dom.Element?>>[];
+    var slots = 0;
+    var width = 0;
+    for (final group in groups) {
+      // The cells that reach further down, by column, with how far.
+      final above = <int, (dom.Element, int)>{};
+      for (final (index, row) in group.indexed) {
+        final filled = <dom.Element?>[];
+        void takeAbove() {
+          final column = filled.length;
+          final reaching = above.remove(column);
+          if (reaching case (final cell, final rows) when rows > 1) {
+            above[column] = (cell, rows - 1);
+          }
+          filled.add(reaching?.$1);
+        }
+
+        for (final cell in _cells(row)) {
+          while (above.containsKey(filled.length)) {
+            takeAbove();
+          }
+          final columns = max(1, min(_span(cell, 'colspan'), _maxColumnSpan));
+          final left = group.length - index;
+          final rows = switch (_span(cell, 'rowspan')) {
+            0 => left,
+            final span => min(span, left),
+          };
+          if (slots + filled.length + columns > _maxSlots) return null;
+          for (var i = 0; i < columns; i++) {
+            above.remove(filled.length);
+            if (rows > 1) above[filled.length] = (cell, rows - 1);
+            filled.add(cell);
+          }
+        }
+        final reach = above.keys.maxOrNull ?? -1;
+        while (filled.length <= reach) {
+          takeAbove();
+        }
+        grid.add(filled);
+        slots += filled.length;
+        width = max(width, filled.length);
+        if (slots > _maxSlots || width * grid.length > _maxSlots) return null;
+      }
+    }
+    return grid;
+  }
 
   List<Block> _cell(dom.Element cell, _Scope scope, int level) {
     _flow(cell.nodes, scope, level);
@@ -825,7 +1014,11 @@ final class _Reader {
       return EmbedBlock(
         id: id,
         type: type,
-        attributes: _jsonObject(element.attributes['data-tagflow-attributes']),
+        attributes: checkedAttributes(
+          policy,
+          type,
+          _jsonObject(element.attributes['data-tagflow-attributes']),
+        ),
         children: inner.blocks,
       );
     });
@@ -941,34 +1134,45 @@ _Math? _mathOf(dom.Element element) {
 /// The TeX source annotated inside [element], or null when there is none.
 String? _annotation(dom.Element element) {
   final open = [element];
+  final searched = <dom.Element>[];
   while (open.isNotEmpty) {
     final next = open.removeLast();
+    if (_withoutTex[next] ?? false) continue;
     if (next.localName == 'annotation' &&
         next.attributes['encoding'] == 'application/x-tex') {
       return trimTex(next.text);
     }
+    searched.add(next);
     open.addAll(next.children);
+  }
+  for (final element in searched) {
+    _withoutTex[element] = true;
   }
   return null;
 }
+
+/// The elements with no annotation in them, so that math elements nested in
+/// each other are searched once.
+final _withoutTex = Expando<bool>();
 
 /// The text of a `pre` element. The parser already drops a newline right
 /// after the start tag, as the HTML spec says; one trailing newline is also
 /// dropped, since a code block has no trailing blank line.
 String _code(dom.Element pre) {
   final buffer = StringBuffer();
-  void visit(dom.Node node) {
+  // The nodes to read, the next one last.
+  final open = <dom.Node>[pre];
+  while (open.isNotEmpty) {
+    final node = open.removeLast();
     if (node is dom.Text) {
       buffer.write(node.data);
     } else if (node is dom.Element && node.localName == 'br') {
       // Some editors break lines in `pre` with `br` instead of newlines.
       buffer.write('\n');
     } else {
-      node.nodes.forEach(visit);
+      open.addAll(node.nodes.reversed);
     }
   }
-
-  visit(pre);
   final text = buffer.toString();
   return text.endsWith('\n') ? text.substring(0, text.length - 1) : text;
 }
@@ -990,11 +1194,18 @@ String? _lang(dom.Element pre) {
 }
 
 /// A `width` or `height` attribute in pixels. Percentages and other units
-/// are not modeled, so they read as unknown.
+/// are not modeled, so they read as unknown, as do sizes no image can have.
 double? _size(String? raw) {
   if (raw == null || raw.trim().endsWith('%')) return null;
   final match = _dimension.firstMatch(raw);
-  return match == null ? null : double.parse(match.group(1)!);
+  final size = match == null ? 0.0 : double.parse(match.group(1)!);
+  return size > 0 && size.isFinite ? size : null;
+}
+
+/// The `colspan` or `rowspan` attribute [name] of a table [cell].
+int _span(dom.Element cell, String name) {
+  final digits = _digits.firstMatch(cell.attributes[name] ?? '')?[1];
+  return digits == null ? 1 : int.parse(digits);
 }
 
 /// The alignment of a table column from its first cell's `align` attribute
@@ -1012,14 +1223,17 @@ ColumnAlignment _alignment(dom.Element? cell) {
   };
 }
 
-/// The JSON object in [raw], or an empty map when it is missing or not a
-/// JSON object.
+/// The JSON object in [raw], or an empty map when it is missing, not a JSON
+/// object, or one the JSON codec would reject.
 Map<String, Object?> _jsonObject(String? raw) {
   if (raw == null) return const {};
   try {
     final value = jsonDecode(raw);
+    checkJson(value);
     return value is Map<String, Object?> ? value : const {};
   } on FormatException {
+    return const {};
+  } on DecodeException {
     return const {};
   }
 }

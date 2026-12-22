@@ -14,6 +14,12 @@ void _checkId(String id) {
   }
 }
 
+void _checkSize(double? size, String name) {
+  if (size != null && !(size > 0 && size.isFinite)) {
+    throw ArgumentError.value(size, name, 'must be positive and finite');
+  }
+}
+
 /// A block of content with a stable [id].
 ///
 /// The hierarchy is sealed, so a `switch` over a [Block] is exhaustive and a
@@ -367,13 +373,19 @@ final class ImageBlock extends Block {
   /// Creates an image loaded from [url] and described by [alt].
   ///
   /// An empty [alt] marks the image as decorative, so screen readers skip it.
+  ///
+  /// Throws an [ArgumentError] when [width] or [height] is not a positive,
+  /// finite number.
   ImageBlock({
     required String id,
     required this.url,
     this.alt = '',
     this.width,
     this.height,
-  }) : super(id);
+  }) : super(id) {
+    _checkSize(width, 'width');
+    _checkSize(height, 'height');
+  }
 
   /// Where the image loads from.
   final Uri url;
