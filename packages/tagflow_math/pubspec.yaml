@@ -1,0 +1,72 @@
+name: tagflow_math
+description: LaTeX math for Flutter, typeset natively with TeX's layout rules, baselines for inline use and a spoken label for screen readers.
+version: 1.0.0-dev.0
+# Development depends on sibling repos by git; publish only at milestones,
+# after switching those back to hosted versions.
+publish_to: none
+repository: https://github.com/karyalabs/tagflow
+homepage: https://github.com/karyalabs/tagflow/tree/main/packages/tagflow_math
+issue_tracker: https://github.com/karyalabs/tagflow/issues
+
+environment:
+  sdk: ">=3.14.0 <4.0.0"
+  flutter: ">=3.50.0"
+
+resolution: workspace
+
+dependencies:
+  flutter:
+    sdk: flutter
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+
+flutter:
+  # Every file is a family of its own; see MathFont.
+  fonts:
+    - family: KaTeX_AMS-Regular
+      fonts:
+        - asset: packages/tagflow_math/fonts/KaTeX_AMS-Regular.ttf
+    - family: KaTeX_Caligraphic-Regular
+      fonts:
+        - asset: packages/tagflow_math/fonts/KaTeX_Caligraphic-Regular.ttf
+    - family: KaTeX_Fraktur-Regular
+      fonts:
+        - asset: packages/tagflow_math/fonts/KaTeX_Fraktur-Regular.ttf
+    - family: KaTeX_Main-Bold
+      fonts:
+        - asset: packages/tagflow_math/fonts/KaTeX_Main-Bold.ttf
+    - family: KaTeX_Main-Italic
+      fonts:
+        - asset: packages/tagflow_math/fonts/KaTeX_Main-Italic.ttf
+    - family: KaTeX_Main-Regular
+      fonts:
+        - asset: packages/tagflow_math/fonts/KaTeX_Main-Regular.ttf
+    - family: KaTeX_Math-BoldItalic
+      fonts:
+        - asset: packages/tagflow_math/fonts/KaTeX_Math-BoldItalic.ttf
+    - family: KaTeX_Math-Italic
+      fonts:
+        - asset: packages/tagflow_math/fonts/KaTeX_Math-Italic.ttf
+    - family: KaTeX_SansSerif-Regular
+      fonts:
+        - asset: packages/tagflow_math/fonts/KaTeX_SansSerif-Regular.ttf
+    - family: KaTeX_Script-Regular
+      fonts:
+        - asset: packages/tagflow_math/fonts/KaTeX_Script-Regular.ttf
+    - family: KaTeX_Size1-Regular
+      fonts:
+        - asset: packages/tagflow_math/fonts/KaTeX_Size1-Regular.ttf
+    - family: KaTeX_Size2-Regular
+      fonts:
+        - asset: packages/tagflow_math/fonts/KaTeX_Size2-Regular.ttf
+    - family: KaTeX_Size3-Regular
+      fonts:
+        - asset: packages/tagflow_math/fonts/KaTeX_Size3-Regular.ttf
+    - family: KaTeX_Size4-Regular
+      fonts:
+        - asset: packages/tagflow_math/fonts/KaTeX_Size4-Regular.ttf
+    - family: KaTeX_Typewriter-Regular
+      fonts:
+        - asset: packages/tagflow_math/fonts/KaTeX_Typewriter-Regular.ttf

@@ -23,6 +23,8 @@
 - [`tagflow_kata`](packages/tagflow_kata): reads documents block by block
   on a kata cursor, with links, tasks, disclosures and copy buttons as
   targets.
+- [`tagflow_math`](packages/tagflow_math): LaTeX math as native widgets,
+  with the KaTeX fonts and a spoken form for screen readers.
 
 ```dart
 TagflowView(

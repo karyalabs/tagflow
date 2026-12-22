@@ -9,6 +9,7 @@ workspace:
   - packages/tagflow_flutter
   - packages/tagflow_flutter/example
   - packages/tagflow_kata
+  - packages/tagflow_math
 
 # kata asks for kiso by version; development uses kiso's main branch.
 dependency_overrides:
