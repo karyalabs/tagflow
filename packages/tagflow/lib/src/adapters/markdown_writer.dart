@@ -7,34 +7,70 @@ import 'package:tagflow/src/adapters/math.dart';
 import 'package:tagflow/src/model/blocks.dart';
 import 'package:tagflow/src/model/document.dart';
 import 'package:tagflow/src/model/span.dart';
+import 'package:tagflow/src/policy/content_policy.dart';
 
 /// Writes a [TagflowDocument] as GitHub-flavored Markdown that
 /// `MarkdownAdapter` reads back to the same content.
 ///
-/// Use it to save a document that is stored as Markdown after a change,
-/// such as a checked task. The output is what a person would write: marks
-/// are `**bold**` and `*italic*`, and a character is escaped only where it
-/// would read as markup. Where the delimiters cannot work, as in
+/// Use it to save a document as Markdown, also after a change such as a
+/// checked task. The output is what a person would write: marks are
+/// `**bold**` and `*italic*`, and a character is escaped only where it would
+/// read as markup. Where the delimiters cannot work, as in
 /// `a<strong>"b"</strong>c`, the mark is an HTML tag.
 ///
-/// The writer knows only what the document holds. What `MarkdownAdapter`
-/// leaves out, such as comments, raw HTML blocks and link titles, is not
-/// written back, and footnotes and reference links are written the way the
-/// document has them. Take front matter off before reading a file, as the
-/// adapter takes it for content. A few things Markdown cannot say are
-/// written as close as it gets:
+/// The writer applies no [ContentPolicy], unlike `HtmlWriter`: a link or image
+/// is written with the URL it has. Documents from `MarkdownAdapter` and
+/// `HtmlAdapter` went through one already. Pass any other that you did not
+/// build yourself through [ContentPolicy.apply] first.
+///
+/// ## What a rewrite changes
+///
+/// The writer knows only what the document holds, not the text it was read
+/// from, so reading a file and writing it again rewrites all of it. The
+/// content stays the same, in one style:
+///
+/// - lists start with `-` or `1.` and count up, `#` starts a heading, `**`
+///   and `*` are the marks, `---` is a divider, fences are around code and `$`
+///   and `$$` around math;
+/// - a wrapped paragraph is on one line, a line break is a backslash, a list
+///   has blank lines only where its items need them, and tables are not
+///   padded;
+/// - character references are the characters they stand for, reference links
+///   are inline, and footnotes are superscript numbers and a list.
+///
+/// What `MarkdownAdapter` does not read is lost:
+///
+/// - HTML comments, blocks of raw HTML except `<details>` and images, inline
+///   tags that are no mark, line break, link or image, and all other
+///   attributes, such as `align`;
+/// - titles of links and images, and unused definitions;
+/// - what follows the language of a code fence, as in `js title="a.js"`;
+/// - what its policy rejects. By default that is every relative image, see
+///   [ContentPolicy.allowRelativeImages], and the target of links other than
+///   `http`, `https`, `mailto` and relative ones, see
+///   [ContentPolicy.allowedSchemes].
+///
+/// Take front matter off before reading a file, as the adapter takes it for
+/// content.
+///
+/// ## What Markdown cannot say
+///
+/// A few things are written as close as it gets:
 ///
 /// - underline, superscript and subscript marks are written as `<u>`,
 ///   `<sup>` and `<sub>`, and a disclosure as `<details>` around its
 ///   content and a `<summary>` of HTML, which GitHub and `MarkdownAdapter`
 ///   both read;
-/// - spaces and line breaks at the edges of bold, italic and struck text
-///   move outside it, and spaces around a paragraph are dropped;
+/// - whitespace at the edges of bold, italic and struck text moves outside
+///   it, and spaces around a paragraph are dropped, but not no-break and wide
+///   ones;
 /// - a bare URL or email address in text without a link stays bare, and so
-///   reads as a link;
+///   reads as a link, unless markup or a line break is next to it;
 /// - math is written as `$...$`, or `` $`...`$ `` where that would not read
 ///   back, and as `$$` around its own lines; a literal dollar is escaped
 ///   only where it would read as math;
+/// - a task that starts with another block than text has that block on the
+///   line after its box, as GitHub reads only text next to the box;
 /// - an image with a size is written as an `<img>` tag, as Markdown has no
 ///   way to size one;
 /// - a callout's custom title is dropped;
@@ -53,9 +89,8 @@ import 'package:tagflow/src/model/span.dart';
 /// a block, so they survive as long as the positions do: a document that was
 /// read from Markdown gets the same ids after a round trip, also where a
 /// paragraph or heading was split around its images and display math. They
-/// shift after
-/// a block that was inserted or removed, and after one that the adapter
-/// dropped, such as a comment or an image its policy rejects.
+/// shift after a block that was inserted or removed, and after one that the
+/// adapter dropped, such as a comment or an image its policy rejects.
 @immutable
 final class MarkdownWriter {
   /// Creates a writer.
@@ -193,8 +228,10 @@ String _line(List<Block> pieces) {
       : _heading(heading.level, _pieces(pieces, InlinePlace.heading));
 }
 
-String _heading(int level, List<InlineRun> content) =>
-    '${'#' * level} ${writeInline(content, InlinePlace.heading)}'.trimRight();
+String _heading(int level, List<InlineRun> content) {
+  final text = writeInline(content, InlinePlace.heading);
+  return [('#' * level), if (text.isNotEmpty) text].join(' ');
+}
 
 /// The largest number an ordered list can hold.
 const _maxNumber = 999999999;
@@ -217,10 +254,18 @@ String _list(ListBlock list, {bool alternate = false}) {
       _item(
         list.ordered ? '${start + index}$delimiter ' : bullet,
         item.checked,
-        bodies[index].map((part) => part.text).join(separator),
+        [
+          if (item.checked != null && !_isText(bodies[index].firstOrNull)) '',
+          bodies[index].map((part) => part.text).join(separator),
+        ].join('\n'),
       ),
   ].join(separator);
 }
+
+/// Whether [part], the first of a task, can go on the line of its box. GitHub
+/// reads nothing but text there, so any other block starts on the next line.
+bool _isText(_Part? part) =>
+    part == null || part.block is ParagraphBlock || part.block is ImageBlock;
 
 /// Whether [next] can start on the line after [part] in a list item: a list
 /// can, unless it would read as more of the paragraph.
@@ -237,6 +282,7 @@ bool _canFollow(_Part part, _Part next) =>
 /// A list that ends a paragraph above it: with text, and numbered from 1.
 final _interruptingList = RegExp(r'^(?:[-*]|1[.)]) \S');
 
+final _blank = RegExp(r'^[ \t]*$');
 final _divider = RegExp(r'^([-*])(?:[ \t]*\1){2,}[ \t]*$');
 
 String _item(String marker, bool? checked, String body) {
@@ -246,8 +292,12 @@ String _item(String marker, bool? checked, String body) {
     null => '',
   };
   final lines = '$task$body'.split('\n');
-  // Markers and dashes on one line can read as a divider.
+  // Markers and dashes on one line can read as a divider, and dashes under
+  // the box of a task as the line under a heading.
   if (marker == '- ' && lines.first == '---') lines.first = '***';
+  if (checked != null && lines.length > 1 && lines[1] == '---') {
+    lines[1] = '***';
+  }
   final pad = ' ' * marker.length;
   final first = '$marker${lines.first}';
   return [
@@ -261,7 +311,7 @@ String _item(String marker, bool? checked, String body) {
       first,
     for (final line in lines.skip(1))
       // `MarkdownAdapter` keeps the indent of a line of spaces, as in code.
-      if (line.trim().isEmpty) line else '$pad$line',
+      if (_blank.hasMatch(line)) line else '$pad$line',
   ].join('\n');
 }
 

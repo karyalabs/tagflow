@@ -35,10 +35,24 @@ void main() {
         'a<br>' * 100000,
         '<pre>${'<span>' * 50000}x',
         '<div>' * 100000,
+        '<pre>' * 50000,
+        '<hgroup>' * 50000,
+        '<dd><li>a' * 20000,
+        '<li><ul>a</li>' * 20000,
+        '<button><b>a</button>' * 20000,
+        '<form><label>a</form>' * 20000,
+        '<svg><title>${'<div>' * 50000}',
+        '<svg>' * 50000,
+        '<${'a' * 300000}>',
+        '<dialog><aside>a</dialog>' * 20000,
         '<table>${'<tr><td colspan=100000 rowspan=100000>a' * 20000}',
         '<table><tr>${'<td>a' * 9000}${'<tr><td>b' * 9000}',
         '${'<span class="katex">' * 500}${'<i></i>' * 50000}',
       ],
+    ),
+    'MarkdownWriter': (
+      (text) => const MarkdownWriter().write(const HtmlAdapter().parse(text)),
+      ['<b>"</b>a<i>"</i>' * 20000, 'www.' * 50000],
     ),
     'BuiltInHighlighter': (
       (code) => const BuiltInHighlighter().highlight(code, language: 'md'),
@@ -47,7 +61,7 @@ void main() {
   };
 
   for (final MapEntry(key: name, value: (read, texts)) in inputs.entries) {
-    test('$name should read hostile input in linear time', () {
+    test('$name should take hostile input in linear time', () {
       final clock = Stopwatch()..start();
       texts.forEach(read);
       expect(clock.elapsed, lessThan(const Duration(seconds: 15)));

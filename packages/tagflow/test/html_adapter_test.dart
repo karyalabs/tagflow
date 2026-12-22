@@ -282,6 +282,13 @@ void main() {
           ]),
         ],
       ),
+      'what follows an svg, also one that never ends': (
+        '<p>a <svg><title/><path/></svg>b</p><svg><p>c</p>',
+        [
+          p('b0', [Span('a b')]),
+          p('b1', [Span('c')]),
+        ],
+      ),
       'loose and transparent content into paragraphs': (
         'a <span>b</span><div>c</div><section><p>d</p></section>',
         [

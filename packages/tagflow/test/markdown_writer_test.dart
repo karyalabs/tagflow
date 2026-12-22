@@ -57,6 +57,14 @@ b
           r'<b>\*\*</b>\~\~ \![a](https://x.io) &amp;amp; `` ` `` \*a* \\*'
           '\n\n# C \\#\n\n- \\[ ] a\n- \\- b\n- - +\n- ***\n\n'
           '> [\\!NOTE]\n\n| a |\n| --- |\n| \\-- |',
+      'addresses before line breaks':
+          'https://x.io\\\nb <https://x.io/a_b>\\\nwww.x.io\\\nc@x.io\\\nd\n\n'
+          r'https://x.io/$a$ and $5',
+      'spaces that Markdown keeps':
+          '\u3000\u3000a **b&nbsp;**c&nbsp;\n\n# &nbsp;d `&nbsp;\n\n'
+          '| &nbsp; e |\n| --- |\n\n```\n\u00A0\n```',
+      'tasks that start with a block':
+          '- [ ]\n  ```\n  a\n  ```\n- [x]\n  # b\n- [ ]\n  - c\n- [x]\n  ***',
       'line breaks': 'one<br>\n\n<br>two\\\nthree<br> four\n\n# a<br>b',
       'empty tasks': '- [ ]\n- [x] done\n- \\[x]',
       'blocks in items': '- a\n\n  3. b\n- - c\n\n  d\n- a\n\n  -\n- <details></details>\n  - e',
@@ -118,6 +126,8 @@ b
           '[<img src="https://x.io/e.png" alt="e" width="20">](https://x.io)\n\n'
           '<img src="https://x.io/f.png" alt="f" width="20" height="9.5">',
       'table line breaks': '| a<br>b |\n| --- |',
+      // GitHub reads only text after the box, and wants the space.
+      'tasks that start with a block': '- [ ] \n  ```\n  a\n  ```\n- [x] b',
     };
     for (final MapEntry(key: name, value: markdown) in written.entries) {
       test('should write $name the way a person does', () {
@@ -130,6 +140,10 @@ b
       'a decoded colon': (
         '<a href="javascript&amp;colon;alert(1)">x</a>',
         '[x](javascript&amp;colon;alert(1))',
+      ),
+      'a tag after an address': (
+        '<p>https://x.io&lt;img src="//y.io"> www.x.io&lt;b>',
+        r'https\://x.io\<img src="//y.io"> www\.x.io\<b>',
       ),
       'a mark with spaces': ('a<b> b </b>c', 'a **b** c'),
       'a mark without delimiters': ('a<b>"q"</b>c', 'a<strong>"q"</strong>c'),

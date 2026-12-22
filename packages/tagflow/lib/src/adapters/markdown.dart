@@ -94,13 +94,23 @@ const _tones = {
 ///   [MathBlock], which splits the paragraph around it as an image does. In
 ///   a heading they become a span.
 ///
-/// `$...$` is math only with no space just inside the dollars and no ASCII
-/// letter, digit or `{` right after them, so `$5 and $10`,
-/// `$HOME/bin:$PATH` and `$AAPL/$TSLA` stay text, as does `\$`. The endings
-/// `th`, `st`, `nd`, `rd` and `s` may follow, as in `$n$th` and "the
-/// `$x_i$s", and so may anything else, as in `$x$-axis`. A `\[...\]` in a
-/// line of text that holds a single word or is followed by `(`, such as
-/// `\[1\]`, stays an escaped bracket.
+/// Delimiters that text uses for other things need math between them:
+///
+/// - `$...$` is math only with no space just inside the dollars, no ASCII
+///   letter, digit or `{` right after them and brackets that pair up, so
+///   `$5 and $10`, `5$-10$`, `$HOME/bin:$PATH`, `$(pwd)/$(id)` and
+///   `$AAPL/$TSLA` stay text, as does `\$`. The endings `th`, `st`, `nd`,
+///   `rd` and `s` may follow, as in `$n$th` and "the `$x_i$s", and so may
+///   anything else, as in `$x$-axis`;
+/// - `\(...\)` and `\[...\]` are also escaped brackets, which many converters
+///   write for all of them, as in `\[note 1\]` and `\(see below\)`. They are
+///   math with a sign of TeX: a command (`\frac`), a `^` or `_` (`x^2`), or,
+///   without words, an operator between operands (`x = 5`) or plain brackets
+///   (`f(x)`). A `\(...\)` that does not tell, such as `\(2n\)`, goes by the
+///   last one before it in the paragraph that did; without one, a single
+///   letter is math and anything else keeps its brackets. A `\[...\]` on a line
+///   of its own may also be a letter or have words around the operator, as in
+///   `\[ PV = nRT \]`, and one whose `\[` has a line of its own is always math.
 ///
 /// Raw HTML is read where Markdown authors and models commonly use it:
 ///
@@ -116,7 +126,9 @@ const _tones = {
 ///
 /// Other raw HTML is dropped, keeping the text between inline tags, or kept
 /// as a [ContentPolicy.placeholder] with source `html` for a block. A tag
-/// whose name is no HTML element, as in `List<int>`, is text.
+/// whose name is no HTML element, as in `List<int>`, is text, and so is one
+/// written like a type, as in `Set<Object>`, `List<A>` and `<Button>`. Tags in
+/// small letters or capitals, such as `<br>` and `<BR>`, are HTML.
 ///
 /// Every link and image URL goes through [policy]: a rejected link keeps its
 /// text or image, and a rejected image becomes a placeholder or disappears,
@@ -200,9 +212,9 @@ md.Document _document({required bool math}) => md.Document(
   ],
   inlineSyntaxes: [
     // Before everything else, so that TeX is never read as Markdown.
-    if (math)
-      for (final delimiter in MathDelimiter.values) InlineMathSyntax(delimiter),
+    if (math) ...inlineMathSyntaxes(),
     _CodeSpanSyntax(),
+    _ReferenceSyntax(),
     _RawInlineHtmlSyntax(),
     _ImageSyntax(),
     _EmptyTaskSyntax(),
@@ -846,15 +858,13 @@ ColumnAlignment _alignment(md.Element cell) {
   };
 }
 
-/// Reads inline tags. Tags of no HTML element are left to the parser, which
-/// keeps them as text.
+/// Reads inline tags. A tag that is text, see [isTextTag], is left to the
+/// parser, which keeps it.
 final class _RawInlineHtmlSyntax extends md.InlineHtmlSyntax {
   @override
-  bool tryMatch(md.InlineParser parser, [int? startMatchPos]) {
-    final name = HtmlTag.nameAt(parser.source, startMatchPos ?? parser.pos);
-    return (name == null || isHtmlElement(name)) &&
-        super.tryMatch(parser, startMatchPos);
-  }
+  bool tryMatch(md.InlineParser parser, [int? startMatchPos]) =>
+      !isTextTag(parser.source, startMatchPos ?? parser.pos) &&
+      super.tryMatch(parser, startMatchPos);
 
   @override
   bool onMatch(md.InlineParser parser, Match match) {
@@ -891,7 +901,7 @@ final class _RawHtmlBlockSyntax extends md.HtmlBlockSyntax {
 
   @override
   md.Node parse(md.BlockParser parser) {
-    if (startsUnknownTag(parser.current.content)) {
+    if (startsTextTag(parser.current.content)) {
       // Declining would leave the block to the parser's own HTML syntax,
       // which does not read the Markdown in it. A paragraph is null only
       // before a setext underline, which counts only after the parser's own
@@ -922,6 +932,24 @@ final class _ImageSyntax extends md.ImageSyntax {
     }
     return super.createNode(destination, title, getChildren: () => children)
       ..attributes['alt'] = '$alt';
+  }
+}
+
+/// Reads character references also after a backtick, where the syntax it
+/// extends leaves them as they are.
+final class _ReferenceSyntax extends md.DecodeHtmlSyntax {
+  @override
+  bool tryMatch(md.InlineParser parser, [int? startMatchPos]) {
+    final match = pattern.matchAsPrefix(
+      parser.source,
+      startMatchPos ?? parser.pos,
+    );
+    if (match == null) return false;
+    // One that names no character decodes to itself.
+    parser.writeText();
+    onMatch(parser, match);
+    parser.consume(match[0]!.length);
+    return true;
   }
 }
 

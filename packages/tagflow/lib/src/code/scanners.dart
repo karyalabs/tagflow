@@ -787,9 +787,14 @@ final class _MarkdownLine {
   /// one of its length follows.
   final _closes = <int, int>{};
 
-  int _runEnd(int from) {
+  /// The end of the run of [char] that starts at [from].
+  ///
+  /// Takes the character rather than reading it from [s] at [from] in the
+  /// loop: inlined into a loop that allocates, that crashes programs which
+  /// Dart 3.14 compiled ahead of time.
+  int _runEnd(int from, int char) {
     var i = from + 1;
-    while (i < end && s.codeUnitAt(i) == s.codeUnitAt(from)) {
+    while (i < end && s.codeUnitAt(i) == char) {
       i++;
     }
     return i;
@@ -805,7 +810,7 @@ final class _MarkdownLine {
         case 0x29 when parentheses.isNotEmpty:
           _closes[parentheses.removeLast()] = i;
         case 0x60:
-          final run = _runEnd(i);
+          final run = _runEnd(i, 0x60);
           final length = run - i;
           if (ticks[length] case final open?) _closes[open] = i;
           ticks[length] = i;
@@ -826,7 +831,7 @@ final class _MarkdownLine {
         case 0x5C: // \
           i += 2;
         case 0x60: // `
-          final run = _runEnd(i);
+          final run = _runEnd(i, 0x60);
           final close = _closes[i];
           if (close != null) code[i] = close + run - i;
           i = code[i] ?? run;
@@ -854,7 +859,7 @@ final class _MarkdownLine {
           }
           i++;
         case 0x2A || 0x5F || 0x7E: // * _ ~
-          final run = _runEnd(i);
+          final run = _runEnd(i, c);
           _emphasis(i, run, emphasis);
           i = run;
         default:

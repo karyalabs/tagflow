@@ -87,20 +87,26 @@ to the same blocks, so content stored as Markdown can be edited through
 patches (checking a task, for example) and saved again. The output is plain
 Markdown: `**bold**`, escapes only where they matter, and an HTML tag only
 where Markdown has no way to say it, such as `<img width="200">` for an image
-with a size. What the adapter does not read, such as
-comments and link titles, is not in the document and so not in the output,
-and a table cell keeps its blocks as lines of text. Take front matter off
-first: the adapter reads it as content.
+with a size. A table cell keeps its blocks as lines of text.
+
+The whole text is written anew, not only what changed. List markers,
+emphasis, table padding and line wrapping end up in one style, and what the
+adapter does not read is lost: comments, HTML blocks, link titles, unused
+link definitions, and URLs its policy rejects. The documentation of
+`MarkdownWriter` has the full list. Take front matter off first: the adapter
+reads it as content.
 
 `MarkdownAdapter` reads what people paste from models and docs: GitHub
 alerts, task lists, tables, footnotes, `<details>` blocks (with Markdown
-inside) and inline HTML such as `<sup>`, `<kbd>` and `<br>`.
+inside) and inline HTML such as `<sup>`, `<kbd>` and `<br>`. Types such as
+`Set<Object>` and `List<Button>` stay text.
 
 Images are blocks, so an image in a line of text splits it, and a row of
-badges is one `ImageBlock` each. `[![CI](badge.svg)](url)` and
-`<a href="url"><img src="badge.svg"></a>` keep their target as
-`ImageBlock.link`. Of an HTML block other than `<details>`, such as
-`<p align="center">`, only the images are read.
+badges is one `ImageBlock` each. A link around one, as in
+`[![CI](https://example.com/badge.svg)](https://example.com)` or
+`<a href="..."><img src="..."></a>`, is its `ImageBlock.link`. Of an
+HTML block other than `<details>`, such as `<p align="center">`, only the
+images are read.
 
 `package:tagflow/html.dart` adds `HtmlAdapter` and `HtmlWriter`. The adapter
 reads CMS and editor HTML, including the inline styles a Google Docs or Word
@@ -120,9 +126,23 @@ for a custom title), disclosures as `<details>`, code as
 `<pre><code class="language-dart">` and embeds as
 `<div data-tagflow-embed="acme.chart@1">` around their children.
 
-Every adapter and the HTML writer run links and images through a
-`ContentPolicy`: only `http`, `https` and `mailto` links, no `data:` images
-and bounded size by default.
+Every adapter and `HtmlWriter` run links and images through a
+`ContentPolicy`. By default it allows only `http`, `https`, `mailto` and
+relative links, no `data:` or relative images, and a bounded size. For a
+person's own notes, allow what they use:
+
+```dart
+const notes = MarkdownAdapter(
+  policy: ContentPolicy(
+    allowedSchemes: {'http', 'https', 'mailto', 'tel', 'obsidian'},
+    allowRelativeImages: true, // your app finds attachments/photo.png
+  ),
+);
+```
+
+`MarkdownWriter` applies no policy: it writes the URLs that the document has.
+Pass a document that is neither your own nor from an adapter, such as decoded
+JSON, through `ContentPolicy.apply` first.
 
 `PlainTextWriter` turns a document into readable text for copy and share,
 notifications, search indexes and model context: list markers and `[x]` for
@@ -181,10 +201,19 @@ TeX as written (a line break inside inline math becomes a space):
 | `$x^2$`, `` $`x^2`$ ``, `\(x^2\)` | a span with `Mark.math` |
 | `$$x^2$$`, `\[x^2\]` (on one line or several), a ```` ```math ```` fence | a `MathBlock` |
 
-Dollars follow pandoc's rules and may not be followed by a letter, so
-`$5 and $10` and `$HOME/bin:$PATH` stay text, while `$x$-axis` and `$n$th` are
-math. `\$` is always a dollar. For text full of dollars that never holds math, use
-`MarkdownAdapter(math: false)`. In HTML, math is written as
+Dollars follow pandoc's rules, may not be followed by a letter and need an
+amount or brackets to be whole, so `$5 and $10`, `$HOME/bin:$PATH`,
+`5$-10$ a day` and `$10 (10$)` stay text, while `$x$-axis` and `$n$th` are math.
+`\$` is always a dollar.
+
+`\(` and `\[` are also escaped brackets, so math in them needs a sign of TeX: a
+command, a `^` or `_`, or, without words, an operator or brackets.
+`\(x = 5\)`, `\(f(x)\)` and a single `\(x\)` are math, while `\(see below\)`,
+`\[default: 5\]` and `\[BREAKING CHANGE\]` stay text. After `\[note 1\]` in the
+same text, a single `\(b\)` is text too.
+
+For text that never holds math, use `MarkdownAdapter(math: false)`. In HTML,
+math is written as
 `<span class="math math-inline">\(...\)</span>` and
 `<div class="math math-display">\[...\]</div>` for MathJax (load its
 `ui/safe` extension, as TeX can hold any link) or KaTeX to

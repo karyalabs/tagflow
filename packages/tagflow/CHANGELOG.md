@@ -2,10 +2,40 @@
 
 ## Unreleased
 
+- `BuiltInHighlighter` no longer crashes AOT-compiled programs (release
+  builds, `dart compile exe`) on long Markdown with bold text or code spans.
+  The compiler gets one loop wrong, which is now written another way.
+- Security: `ContentPolicy` returns only URLs that read back as themselves.
+  A link to `/.//evil.com/login` was stored as `//evil.com/login`, which
+  leads to another site.
+- Security: `MarkdownWriter` no longer turns plain text such as
+  `https://x.io<img src="...">` into a live tag.
+- `ContentPolicy.allowRelativeImages`, off by default, keeps images with a
+  relative URL, for apps that open a person's own files. Every adapter,
+  `ContentPolicy.apply` and `HtmlWriter` honor it. Other link schemes, such as
+  `tel`, are allowed with `allowedSchemes`, as before.
+- `\(...\)` and `\[...\]` are math only with a sign of TeX in them, as they are
+  also how Markdown writes plain brackets. `\[BREAKING CHANGE\]`,
+  `\(see below\)` and `\[default: 5\]` stay text; `\(x\)`, `\(n-1\)` and
+  `\[ x^2 \]` are math. The documentation of `MarkdownAdapter` has the rule.
+- `$10 (10$)`, `5$-10$ a day`, `5$/10$` and `$(pwd)/$(id)` stay text.
+- Types that share a name with an HTML element, as in `List<Button>`,
+  `Set<Object>` and `<Form>`, stay text in Markdown. `<br>`, `<BR>` and
+  `<IMG SRC="...">` are still HTML.
+- `MarkdownWriter` keeps more of what it saves:
+  - A bare URL right before a line break no longer takes in the backslash.
+  - No-break and wide spaces at the edges of a paragraph, heading or cell
+    stay.
+  - A task that starts with a code block, heading or list has it on the line
+    after the box, where GitHub reads both.
+- `MarkdownWriter` takes linear time for a paragraph with thousands of marks,
+  and `HtmlAdapter` for any unclosed element, such as `<pre>` and `<hgroup>`,
+  markup inside `<svg>` and `<math>`, and endless tag names.
+- A character reference right after a backtick, as in `` `&amp; ``, is decoded.
 - A README keeps its badges, links and image sizes when it is opened as a
   document and saved again.
   - `ImageBlock.link` is where a tap on an image leads. `MarkdownAdapter` and
-    `HtmlAdapter` read it from `[![CI](badge.svg)](url)` and
+    `HtmlAdapter` read it from `[![CI](image)](url)` and
     `<a href><img></a>`, the writers and the JSON codec (as `"link"`) write
     it, `image(..., link: ...)` builds it, `document.links` lists it, and the
     content policy checks it: a rejected link goes, the image stays.

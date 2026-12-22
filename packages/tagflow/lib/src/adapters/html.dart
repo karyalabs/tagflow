@@ -89,7 +89,10 @@ final class HtmlAdapter {
   ///
   /// Only the body is read, so a full document's `head` is ignored.
   TagflowDocument parse(String html) {
-    final body = html_parser.parse(_withoutDeepTags(html)).body;
+    final source = html.replaceAll(_longNames, '<wbr');
+    final body = html_parser
+        .parse(_withoutDeepTags(_withoutForeign(source)))
+        .body;
     if (body == null) return TagflowDocument.empty();
     return TagflowDocument(blocks: _Reader(this).read(body));
   }
@@ -158,66 +161,194 @@ const _maxElementDepth = 512;
 /// 100 KB of nested `div`s would keep it busy for minutes.
 const _maxOpenElements = 2048;
 
+/// Names of tags, and doctypes, that no document has. The parser takes them
+/// in one character at a time and copies what it has for each, so 300 KB of
+/// name would keep it busy for many seconds.
+final _longNames = RegExp(
+  r'</?[a-z][^\s/>]{255,}|<!doctype[^>]{1023,}',
+  caseSensitive: false,
+);
+
+/// [html] with nothing in its `svg` and `math` elements but the TeX of a
+/// formula, which is all that is read of them.
+///
+/// Other rules hold inside those: a `<title>` can have elements, and a `<td>`
+/// nests. Without them [_withoutDeepTags] needs to know only those of HTML.
+/// An `<svg>` that never ends is dropped, and what follows it is read.
+String _withoutForeign(String html) {
+  final ends = _foreignEnds(html);
+  if (ends.isEmpty) return html;
+  final kept = StringBuffer();
+  var at = 0;
+  while (true) {
+    final tag = HtmlTag.allIn(
+      html,
+      at,
+    ).firstWhereOrNull((tag) => _foreign.contains(tag.name));
+    if (tag == null) break;
+    kept.write(html.substring(at, tag.start));
+    final end = ends[tag.start];
+    if (end != null) {
+      final inside = html.substring(tag.end, max(tag.end, end));
+      kept
+        ..write(tag.source)
+        ..write(_annotationIn(inside))
+        ..write('</${tag.name}>');
+    }
+    at = max(tag.end, end ?? 0);
+  }
+  kept.write(html.substring(at));
+  return '$kept';
+}
+
+const _foreign = {'svg', 'math'};
+
+final _foreignTag = RegExp(r'</?(svg|math)(?=[\s/>])', caseSensitive: false);
+
+/// The offsets after the `svg` and `math` elements in [html], by where they
+/// start, or null for one that never ends.
+Map<int, int?> _foreignEnds(String html) {
+  final ends = <int, int?>{};
+  final open = {for (final name in _foreign) name: <int>[]};
+  for (final match in _foreignTag.allMatches(html)) {
+    final tag = HtmlTag.readAt(html, match.start);
+    if (tag == null) break;
+    final starts = open[tag.name]!;
+    if (tag.isClosing) {
+      ends[tag.start] = null;
+      if (starts.isNotEmpty) ends[starts.removeLast()] = tag.end;
+    } else if (tag.source.endsWith('/>')) {
+      ends[tag.start] = tag.end;
+    } else {
+      ends[tag.start] = null;
+      starts.add(tag.start);
+    }
+  }
+  return ends;
+}
+
+/// The first `annotation` element with TeX in [html], or nothing.
+String _annotationIn(String html) {
+  for (final match in _annotationTag.allMatches(html)) {
+    final tag = HtmlTag.readAt(html, match.start);
+    if (tag == null) break;
+    if (tag.attributes['encoding'] != 'application/x-tex') {
+      continue;
+    }
+    final end = html.indexOf('</', tag.end);
+    final tex = html.substring(tag.end, end < 0 ? null : end);
+    return '${tag.source}${tex.replaceAll('<', '&lt;')}</annotation>';
+  }
+  return '';
+}
+
+final _annotationTag = RegExp(r'<annotation(?=[\s/>])', caseSensitive: false);
+
 /// [html] without the tags of elements that nest too deeply.
 ///
-/// Elements that end without an end tag, such as `p`, `li` and `br`, are not
-/// counted.
+/// Elements that end without an end tag are not counted, see
+/// [_endedByOthers] and [_endedBySiblings].
 String _withoutDeepTags(String html) {
   StringBuffer? kept;
   var written = 0;
   final open = <String>[];
-  final counts = <String, int>{};
   for (final tag in HtmlTag.allIn(html)) {
     final name = tag.name;
-    if (!_nesting.contains(name)) continue;
-    final count = counts[name] ?? 0;
-    if (!tag.isClosing) {
-      open.add(name);
-      counts[name] = count + 1;
-      if (open.length <= _maxOpenElements) continue;
+    if (_endedByOthers.contains(name)) continue;
+    if (tag.isClosing) {
+      if (!_close(name, open)) continue;
     } else {
-      if (count == 0) continue;
-      // An end tag closes everything opened inside its element.
-      String closed;
-      do {
-        closed = open.removeLast();
-        counts[closed] = counts[closed]! - 1;
-      } while (closed != name);
-      if (open.length < _maxOpenElements) continue;
+      final siblings = _endedBySiblings.firstWhereOrNull(
+        (names) => names.contains(name),
+      );
+      if (siblings?.contains(open.lastOrNull) ?? false) open.removeLast();
+      open.add(name);
     }
+    final isOpen = open.length - (tag.isClosing ? 0 : 1) < _maxOpenElements;
+    if (isOpen) continue;
     (kept ??= StringBuffer()).write(html.substring(written, tag.start));
     written = tag.end;
   }
   return kept == null ? html : '$kept${html.substring(written)}';
 }
 
-/// The elements that nest, and stay open until their end tag.
-const _nesting = {
-  'address',
-  'article',
-  'aside',
-  'blockquote',
-  'center',
-  'del',
-  'details',
-  'div',
-  'dl',
-  'fieldset',
-  'figure',
-  'footer',
-  'header',
-  'ins',
-  'label',
-  'main',
-  'nav',
-  'ol',
-  'section',
-  'span',
-  'sub',
-  'summary',
-  'sup',
-  'ul',
+/// Takes the elements that an end tag of [name] ends off [open], or returns
+/// false when it ends none.
+///
+/// Those opened inside it end with it, but no end tag reaches out of a table
+/// or an object, and that of an inline element not out of a block: in
+/// `<span><div></span>` the `div` stays open. A formatting element ends
+/// alone, and goes on after the end of an inline element around it, as the `b`
+/// does in `<i><b></i>` and `<span><b></span>`. A `form` ends alone too.
+bool _close(String name, List<String> open) {
+  final isFormatting = _formatting.contains(name);
+  final isForm = name == 'form';
+  final isBlock = isForm || _blocks.contains(name);
+  // The parser sees none of those past the limit.
+  final last = max(0, open.length - _maxOpenElements);
+  for (var i = open.length - 1; i >= last; i--) {
+    final element = open[i];
+    if (element == name) {
+      final goesOn = [
+        if (isFormatting || isForm)
+          ...open.skip(i + 1)
+        else if (!isBlock || name == 'button')
+          ...open.skip(i + 1).where(_formatting.contains),
+      ];
+      open
+        ..length = i
+        ..addAll(goesOn);
+      return true;
+    }
+    final isBarrier =
+        _scoping.contains(element) ||
+        name == 'li' && (element == 'ul' || element == 'ol') ||
+        !isFormatting && !isBlock && _blocks.contains(element);
+    if (isBarrier) return false;
+  }
+  return false;
+}
+
+/// The elements that a parser opens again in the text after an end tag that
+/// ended them along with the element around them.
+const _formatting = {
+  'a', 'b', 'big', 'code', 'em', 'font', 'i', 'nobr', 's', 'small', //
+  'strike', 'strong', 'tt', 'u',
 };
+
+const _scoping = {'applet', 'marquee', 'object', 'table'};
+
+/// The elements whose end tag closes any others in them. The parser does not
+/// know `dialog`, `main`, `search` and `template` as such.
+const _blocks = {
+  ..._scoping, 'address', 'article', 'aside', 'blockquote', 'button', //
+  'center', 'dd', 'details', 'dir', 'div', 'dl', 'dt', 'fieldset',
+  'figcaption', 'figure', 'footer', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6',
+  'header', 'hgroup', 'li', 'listing', 'menu', 'nav', 'ol', 'pre',
+  'section', 'select', 'summary', 'ul',
+};
+
+/// The elements that a later tag ends, or that end where they start.
+///
+/// Every other one, also one no browser knows, stays open until its end tag
+/// and so nests as deeply as its start tag is repeated.
+const _endedByOthers = {
+  'body', 'caption', 'col', 'colgroup', 'head', 'html', 'p', 'tbody', 'td', //
+  'tfoot', 'th', 'thead', 'tr',
+  // Void elements.
+  'area', 'base', 'basefont', 'bgsound', 'br', 'command', 'embed', 'frame',
+  'hr', 'image', 'img', 'input', 'isindex', 'keygen', 'link', 'meta',
+  'param', 'source', 'track', 'wbr',
+};
+
+/// The elements that one of the same kind ends when it follows directly, but
+/// that otherwise nest: a `<li>` in a `<dd>` in a `<li>`.
+const _endedBySiblings = [
+  {'li'},
+  {'option'},
+  {'dd', 'dt'},
+  {'h1', 'h2', 'h3', 'h4', 'h5', 'h6'},
+];
 
 /// The shape of a generated id, reserved so authored ids never collide with
 /// one. `HtmlWriter` leaves ids of this shape out of its output.

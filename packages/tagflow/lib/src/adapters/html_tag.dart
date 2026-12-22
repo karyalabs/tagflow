@@ -56,10 +56,11 @@ final class HtmlTag {
     return html.substring(from, _endOfName(html, from)).toLowerCase();
   }
 
-  /// The tags of [html] in order, except those inside comments and inside
-  /// elements that hold only text, such as `script`.
-  static Iterable<HtmlTag> allIn(String html) sync* {
-    for (var at = html.indexOf('<'); at >= 0; at = html.indexOf('<', at)) {
+  /// The tags of [html] after [start] in order, except those inside comments
+  /// and inside elements that hold only text, such as `script`.
+  static Iterable<HtmlTag> allIn(String html, [int start = 0]) sync* {
+    var at = start;
+    while ((at = html.indexOf('<', at)) >= 0) {
       if (html.startsWith('<!', at) || html.startsWith('<?', at)) {
         final close = html.startsWith('<!--', at) ? '-->' : '>';
         // `<!-->` is a whole comment.
@@ -92,12 +93,40 @@ final class HtmlTag {
 @internal
 bool isHtmlElement(String name) => _elements.contains(name);
 
-/// Whether [line] starts with a tag of no HTML element, and so is text.
+/// Whether the tag at [start] of Markdown [text] is text rather than HTML:
+/// one of no HTML element, or one that is written like the name of a type.
+///
+/// HTML does not care about case, but people who write tags do: `<br>` and
+/// `<BR>` are HTML, and `<Button>` and `List<A>` are code. A name with a
+/// capital and a small letter is a type, except for a tag that formats text,
+/// as in `<Kbd>Ctrl</Kbd>`. After a letter or digit such a tag, and one of a
+/// single capital, is a type argument unless its end tag follows, as in
+/// `H<Sub>2</Sub>O`, or it is a `<Br>` or has attributes.
 @internal
-bool startsUnknownTag(String line) {
-  final name = HtmlTag.nameAt(line, line.length - line.trimLeft().length);
-  return name != null && !isHtmlElement(name);
+bool isTextTag(String text, int start) {
+  final lower = HtmlTag.nameAt(text, start);
+  if (lower == null) return false;
+  if (!isHtmlElement(lower)) return true;
+  final from = _startOfName(text, start);
+  final end = from + lower.length;
+  final name = text.substring(from, end);
+  final isLetter = name.length == 1;
+  if (name == lower || !isLetter && name == name.toUpperCase()) return false;
+  if (!isLetter && !_formatting.contains(lower)) return true;
+  if (text.startsWith('/', start + 1)) return false;
+  return start > 0 &&
+      _wordEnd.hasMatch(text[start - 1]) &&
+      lower != 'br' &&
+      text.startsWith('>', end) &&
+      !text.startsWith(RegExp('[^<>]*</$name>'), end + 1);
 }
+
+final _wordEnd = RegExp(r'[\p{L}\p{N}_]', unicode: true);
+
+/// Whether [line] starts with a tag that is text, see [isTextTag].
+@internal
+bool startsTextTag(String line) =>
+    isTextTag(line, line.length - line.trimLeft().length);
 
 /// Reads a `width` or `height` attribute in pixels. Percentages are not
 /// modeled, so they read as unknown, as do sizes no image can have.
@@ -133,6 +162,13 @@ const _elements = {
   'ul', 'var', 'video', 'wbr',
   // Obsolete, but still written to format text.
   'acronym', 'big', 'center', 'font', 'marquee', 'nobr', 'strike', 'tt',
+};
+
+/// The elements that Markdown adapters read, whose names are no type anyone
+/// would write about in angle brackets.
+const _formatting = {
+  'br', 'code', 'del', 'details', 'em', 'img', 'ins', 'kbd', 'strike', //
+  'strong', 'sub', 'summary', 'sup',
 };
 
 /// Elements whose content is text, in which `<` starts no tag.

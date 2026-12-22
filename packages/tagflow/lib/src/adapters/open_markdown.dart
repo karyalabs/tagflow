@@ -323,7 +323,7 @@ final class _BlockScan {
     // A lone inline tag starts a block of its own, but not inside a
     // paragraph.
     return match != null &&
-        !startsUnknownTag(rest) &&
+        !startsTextTag(rest) &&
         (leaf == _Leaf.none || match.namedGroup('condition_7') == null);
   }
 
@@ -610,6 +610,11 @@ _Shown? _closeInline(String text, int start, int end) {
           }
           noMathEnd = true;
         }
+        // A parenthesis after it would make this an escaped link.
+        if (close == r'\]' && mathEnd + 2 == end) {
+          hold(i);
+          break scan;
+        }
         i = mathEnd < 0 ? i + 2 : mathEnd + 2;
       case r'$':
         final mathEnd = _mathEnd(text, i, end, lastTicked);
@@ -817,12 +822,12 @@ int? _mathEnd(String text, int start, int end, int lastTicked) {
     } else if (text[i] == '`') {
       return open;
     } else if (text[i] == r'$') {
-      // The rules of the parser, except that what follows may still grow.
+      // What follows may still grow.
       if (text[i - 1].trim().isEmpty) return open;
       if (end - i <= 3 && mayBecomeEnding(text.substring(i + 1, end))) {
         return null;
       }
-      return mayFollowDollar(text, i + 1) ? i + 1 : open;
+      return dollarsHold(text, start, i) ? i + 1 : open;
     }
   }
   final isText =

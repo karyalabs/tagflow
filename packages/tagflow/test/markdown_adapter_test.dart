@@ -1,3 +1,4 @@
+import 'package:tagflow/html.dart';
 import 'package:tagflow/tagflow.dart';
 import 'package:test/test.dart';
 
@@ -413,6 +414,29 @@ void main() {
         ),
       ],
     ),
+    'capitalized names as types unless they format text': (
+      'List<A> to Set<Object> in a <Form>\n\n<Button> x\n\n'
+          'a<BR>b <B>c</B> <Kbd>k</Kbd> H<Sub>2</Sub>O',
+      [
+        ParagraphBlock(
+          id: 'b0',
+          spans: [Span('List<A> to Set<Object> in a <Form>')],
+        ),
+        ParagraphBlock(id: 'b1', spans: [Span('<Button> x')]),
+        ParagraphBlock(
+          id: 'b2',
+          spans: [
+            Span('a\nb '),
+            Span('c', marks: const {Mark.strong}),
+            Span(' '),
+            Span('k', marks: const {Mark.code}),
+            Span(' H'),
+            Span('2', marks: const {Mark.subscript}),
+            Span('O'),
+          ],
+        ),
+      ],
+    ),
     'code spans with runs of backticks and spaces': (
       '`` a`b `` ` `` ` ``` `c`',
       [
@@ -529,6 +553,42 @@ void main() {
       );
     }
 
+    test('should tell math from escaped brackets and amounts', () {
+      // The TeX in each text.
+      const read = {
+        r'\[Experimental\]\[BREAKING CHANGE\] \[default: 5\]': <String>[],
+        r'\[note 1\] and \(b\), \(see below\), file\(s\)': <String>[],
+        r'\(n/a\) \(24/7\) \(A-Z\) \(2x\) \(my_var\) \(C++\)': <String>[],
+        '- \\[Optional\\]\n- \\[Image: a\nb\\]': <String>[],
+        r'$10 (10$), 5$-10$ a day, 5$/10$, $(pwd)/$(id)': <String>[],
+        r"\(x\), \(n\)th and \(y'\)": ['x', 'n', "y'"],
+        r'\(F = ma\) \(n-1\) \(f(x)\) \(x_i\) \(\pi\)': [
+          'F = ma', 'n-1', 'f(x)', 'x_i', r'\pi', //
+        ],
+        r'\(x=1\) of \(100\) but \(see \(2n\)': ['x=1', '100', '2n'],
+        r'\[ PV = nRT \]': ['PV = nRT'],
+        r'1024$\times 768$ in $[0, 1)$': [r'\times 768', '[0, 1)'],
+      };
+      for (final MapEntry(key: markdown, value: expected) in read.entries) {
+        final document = const MarkdownAdapter().parse(markdown);
+        expect(
+          [
+            for (final block in document.allBlocks)
+              ...switch (block) {
+                MathBlock(:final tex) => [tex],
+                ParagraphBlock(:final spans) => [
+                  for (final span in spans)
+                    if (span.has(Mark.math)) span.text,
+                ],
+                _ => const <String>[],
+              },
+          ],
+          expected,
+          reason: markdown,
+        );
+      }
+    });
+
     test('should stay text when turned off', () {
       const adapter = MarkdownAdapter(math: false);
       expect(adapter.parse('\$a\$ \\(b\\)\n\n```math\nx\n```').blocks, [
@@ -540,7 +600,7 @@ void main() {
     test('should read thousands of unclosed openers in linear time', () {
       final clock = Stopwatch()..start();
       for (final opener in [
-        r'$', r'$a ', r'$$a ', r'\(', r'\[a ', r'\[a\](', r'$`', //
+        r'$', r'$a ', r'$$a ', r'\(', r'\(a \) ', r'\[a ', r'\[a\](', r'$`', //
         '\$\$a\n', '\\[a\n',
       ]) {
         expect(parse(opener * 20000), isNotEmpty);
@@ -554,6 +614,38 @@ void main() {
     expect(parse('[click](javascript:alert(1)) me'), [
       ParagraphBlock(id: 'b0', spans: [Span('click me')]),
     ]);
+  });
+
+  test('should reject a relative link that names a host once it is stored', () {
+    for (final (url, stored) in [
+      ('/.//evil.dev/login', null),
+      ('https:.//evil.dev', 'https:.//evil.dev'),
+      ('./a/../b.md#c', 'b.md#c'),
+    ]) {
+      final link = const ContentPolicy().link(url);
+      expect(link, stored == null ? null : Uri.parse(stored), reason: url);
+    }
+  });
+
+  test('should keep relative images only when the policy allows them', () {
+    const markdown =
+        '![a](img/a.png) ![b](//evil.dev/b.png) <img src="../c.png">';
+    const policy = ContentPolicy(allowRelativeImages: true);
+    expect(parse(markdown), isEmpty);
+    final document = const MarkdownAdapter(policy: policy).parse(markdown);
+    final urls = [Uri.parse('img/a.png'), Uri.parse('../c.png')];
+    for (final kept in [
+      document,
+      policy.apply(document),
+      const HtmlAdapter(policy: policy)
+          .parse(const HtmlWriter(policy: policy).write(document)),
+      const MarkdownAdapter(policy: policy)
+          .parse(const MarkdownWriter().write(document)),
+    ]) {
+      final images = kept.blocks.whereType<ImageBlock>();
+      expect([for (final image in images) image.url], urls);
+    }
+    expect(const ContentPolicy().apply(document).blocks, isEmpty);
   });
 
   test('should drop a data: image or keep a placeholder', () {

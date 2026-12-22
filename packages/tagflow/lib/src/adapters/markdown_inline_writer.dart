@@ -1,3 +1,6 @@
+import 'dart:math' show min;
+
+import 'package:collection/collection.dart';
 import 'package:meta/meta.dart';
 import 'package:tagflow/src/adapters/html_tag.dart';
 import 'package:tagflow/src/adapters/math.dart';
@@ -97,6 +100,9 @@ final class _Element {
   final InlineWrap wrap;
   var _form = 0;
 
+  /// Where [_settle] goes on after this took another form.
+  late _Position start;
+
   (String, String) get form =>
       wrap.mark == null ? ('[', ')') : _forms[wrap.mark]![_form];
 
@@ -134,7 +140,8 @@ List<InlineRun> inlineRuns(List<Span> spans) => [
       span.has(Mark.math)
           ? _mathSpan(
               span.text,
-              index + 1 < spans.length ? spans[index + 1].text : '',
+              before: index > 0 ? spans[index - 1].text : '',
+              after: index + 1 < spans.length ? spans[index + 1].text : '',
             )
           : span.text.replaceAll(lineEnd, span.has(Mark.code) ? ' ' : '\n'),
       wraps: [
@@ -167,7 +174,7 @@ String writeInline(List<InlineRun> content, InlinePlace place) {
         :final isOpen,
       ):
         final address = isOpen && !isHtml
-            ? _autolink(tokens, i, link, out.last)
+            ? _autolink(tokens, i, link, out.last, place)
             : null;
         if (address != null) {
           out.markup(address);
@@ -243,19 +250,22 @@ String _textAfter(List<_Token> tokens, int index) {
 /// space around text in runs of its own that leave the marks which cannot
 /// hold it.
 List<InlineRun> _words(List<InlineRun> content) {
-  final merged = <InlineRun>[];
-  for (final run in content) {
-    if (run.text.isEmpty) continue;
-    final last = merged.lastOrNull;
-    if (last != null &&
-        last.kind == run.kind &&
-        (run.kind == InlineKind.text || run.kind == InlineKind.code) &&
-        _sameWraps(last.wraps, run.wraps)) {
-      merged.last = InlineRun(run.kind, last.text + run.text, wraps: run.wraps);
-    } else {
-      merged.add(run);
-    }
-  }
+  final merged = [
+    for (final same
+        in content
+            .where((run) => run.text.isNotEmpty)
+            .splitBetween(
+              (last, run) =>
+                  last.kind != run.kind ||
+                  run.kind != InlineKind.text && run.kind != InlineKind.code ||
+                  !_sameWraps(last.wraps, run.wraps),
+            ))
+      InlineRun(
+        same.first.kind,
+        same.map((run) => run.text).join(),
+        wraps: same.first.wraps,
+      ),
+  ];
   final words = <InlineRun>[];
   void add(InlineKind kind, String text, List<InlineWrap> wraps) {
     if (text.isNotEmpty) words.add(InlineRun(kind, text, wraps: wraps));
@@ -271,12 +281,11 @@ List<InlineRun> _words(List<InlineRun> content) {
     final start = word.isEmpty ? text.length : text.indexOf(word);
     var lead = text.substring(0, start);
     var trail = text.substring(start + word.length);
-    // The reader drops the space around a paragraph, but no line breaks.
-    if (index == 0) {
-      lead = lead.contains('\n') ? lead.substring(lead.indexOf('\n')) : '';
-    }
+    // The reader drops the space around a paragraph, but no line breaks and
+    // no other whitespace, such as the wide space that indents Chinese text.
+    if (index == 0) lead = lead.replaceFirst(_leadingBlank, '');
     if (index == merged.length - 1) {
-      trail = trail.substring(0, trail.lastIndexOf('\n') + 1);
+      trail = trail.substring(0, trail.lastIndexOf(_notBlank) + 1);
     }
     add(InlineKind.space, lead, run.wraps);
     add(InlineKind.text, word, run.wraps);
@@ -310,6 +319,9 @@ List<InlineRun> _words(List<InlineRun> content) {
   }
   return words;
 }
+
+final _leadingBlank = RegExp('^[ \t]+');
+final _notBlank = RegExp('[^ \t]');
 
 bool _sameWraps(List<InlineWrap> a, List<InlineWrap> b) =>
     a.length == b.length && a.every(b.contains);
@@ -366,52 +378,90 @@ List<_Token> _nest(List<InlineRun> runs, InlinePlace place) {
 /// The check here is stricter than that: a run may only open or only close
 /// elements, it must do so by the rules of every version of the spec, and an
 /// opening run must not be able to close what is open around it.
+///
+/// An element that takes another form is checked again from its start. That
+/// changes what is around it, too, but nothing before the run next to it, so
+/// this reads the content of an element once per form.
 void _settle(List<_Token> tokens) {
-  bool isSettled;
-  do {
-    isSettled = true;
-    // The length of the run each open element started in, for every link
-    // around the current token. Delimiters pair up only within a link.
-    final scopes = [<_Element, int>{}];
-    for (var i = 0; i < tokens.length;) {
-      final token = tokens[i];
-      final char = token is _Edge ? token.element.delimiter : null;
-      if (char == null) {
-        if (token is _Edge && token.element.wrap.link != null) {
-          token.isOpen ? scopes.add({}) : scopes.removeLast();
-        }
-        i++;
-        continue;
+  var _Position(:index, :around) = _Position(0, null);
+  // The last run, if nothing is between it and the next one.
+  _Position? before;
+  while (index < tokens.length) {
+    final token = tokens[index];
+    final char = token is _Edge ? token.element.delimiter : null;
+    if (char == null) {
+      if (token is _Edge && token.element.wrap.link != null) {
+        around = token.isOpen
+            ? _Around(token.element, 0, around)
+            : around!.outer;
       }
-      final run = <_Edge>[];
-      final start = i;
-      for (; i < tokens.length; i++) {
-        final next = tokens[i];
-        if (next is! _Edge || next.element.delimiter != char) break;
-        run.add(next);
-      }
-      final length = run.fold(0, (sum, edge) => sum + edge.text.length);
-      final open = scopes.last;
-      final failed = _misread(
-        run,
-        char,
-        start == 0 ? '\n' : _lastChar(tokens[start - 1]),
-        i == tokens.length ? '\n' : _firstChar(tokens[i]),
-        canPair: open.entries.any(
-          (entry) =>
-              entry.key.delimiter == char &&
-              ((entry.value + length) % 3 != 0 || length % 3 == 0),
-        ),
-      );
-      if (failed != null) {
-        failed.advance();
-        isSettled = false;
-      }
-      for (final edge in run) {
-        edge.isOpen ? open[edge.element] = length : open.remove(edge.element);
-      }
+      before = null;
+      index++;
+      continue;
     }
-  } while (!isSettled);
+    final start = _Position(index, around);
+    final run = <_Edge>[];
+    for (; index < tokens.length; index++) {
+      final next = tokens[index];
+      if (next is! _Edge || next.element.delimiter != char) break;
+      run.add(next);
+    }
+    final length = run.fold(0, (sum, edge) => sum + edge.text.length);
+    for (final edge in run) {
+      if (edge.isOpen) edge.element.start = before ?? start;
+    }
+    final failed = _misread(
+      run,
+      char,
+      start.index == 0 ? '\n' : _lastChar(tokens[start.index - 1]),
+      index == tokens.length ? '\n' : _firstChar(tokens[index]),
+      canPair: _canPair(char, length, around),
+    );
+    if (failed != null) {
+      failed.advance();
+      _Position(:index, :around) = failed.start;
+      before = null;
+      continue;
+    }
+    for (final edge in run) {
+      around = edge.isOpen
+          ? _Around(edge.element, length, around)
+          : around!.outer;
+    }
+    before = start;
+  }
+}
+
+/// A place among the tokens, with what is open there.
+final class _Position {
+  _Position(this.index, this.around);
+
+  final int index;
+  final _Around? around;
+}
+
+/// An open [element], and what is [outer] to it.
+final class _Around {
+  _Around(this.element, this.length, this.outer);
+
+  final _Element element;
+
+  /// The length of the run of delimiters that [element] started in.
+  final int length;
+  final _Around? outer;
+}
+
+/// Whether a run of [length] times [char] could close an element [around]
+/// it. Delimiters pair up only within a link.
+bool _canPair(String char, int length, _Around? around) {
+  for (var open = around; open != null; open = open.outer) {
+    if (open.element.wrap.link != null) return false;
+    if (open.element.delimiter == char &&
+        ((open.length + length) % 3 != 0 || length % 3 == 0)) {
+      return true;
+    }
+  }
+  return false;
 }
 
 /// The element in [run], a run of the delimiter [char], that needs another
@@ -456,6 +506,9 @@ bool _mayFlank(String near, String far) =>
 
 bool _isSpace(String char) => char.trim().isEmpty;
 
+/// Whether [char] is whitespace that Markdown does not drop.
+bool _isOtherSpace(String char) => _isSpace(char) && !' \t\n'.contains(char);
+
 /// Whether every version of CommonMark takes [char] for punctuation.
 bool _isPunctuation(String char) => _punctuation.hasMatch(char);
 
@@ -487,7 +540,13 @@ String _lastChar(_Token token) {
 /// The link to [url] that opens at [index] in [tokens] as a bare address, or
 /// as one in angle brackets where text after [before] would not end it.
 /// Null when its text is something else.
-String? _autolink(List<_Token> tokens, int index, Uri url, String before) {
+String? _autolink(
+  List<_Token> tokens,
+  int index,
+  Uri url,
+  String before,
+  InlinePlace place,
+) {
   final text = switch ((tokens[index + 1], tokens[index + 2])) {
     (InlineRun(kind: InlineKind.text, :final text), _Edge(isOpen: false)) =>
       text,
@@ -514,11 +573,15 @@ String? _autolink(List<_Token> tokens, int index, Uri url, String before) {
     if (token.kind != InlineKind.text && token.kind != InlineKind.space) break;
     after.write(token.text);
   }
-  final isLast = next == tokens.length;
+  // The backslash of a line break would be read as part of an address.
+  final ends = isEmail || place != InlinePlace.paragraph
+      ? _endsAtSpace
+      : _endsAtBlank;
   final isBare =
       (_isSpace(before) || before == '(') &&
       (isEmail || _bareAddress.hasMatch(text)) &&
-      (isLast ? _endsAddressOrText : _endsAddress).hasMatch('$after');
+      (ends.hasMatch('$after') ||
+          next == tokens.length && _endsText.hasMatch('$after'));
   if (isBare) return text;
   // Angle brackets need a scheme or an email address.
   return isWww ? null : '<$text>';
@@ -544,16 +607,25 @@ final _bareAddress = RegExp(
 );
 
 /// Text after a bare address that is not read as part of it.
-final _endsAddress = RegExp(r'^\)?[.,!?:]*\s');
-final _endsAddressOrText = RegExp(r'^\)?[.,!?:]*(?:\s|$)');
+final _endsAtBlank = RegExp(r'^\)?[.,!?:]*[ \t]');
+final _endsAtSpace = RegExp(r'^\)?[.,!?:]*[ \t\n]');
+final _endsText = RegExp(r'^\)?[.,!?:]*$');
 
-/// Inline math [source], followed by the text [next].
-String _mathSpan(String source, String next) {
+/// Inline math [source] between the texts [before] and [after].
+String _mathSpan(
+  String source, {
+  required String before,
+  required String after,
+}) {
   final tex = trimTex(source).replaceAll(lineEnd, ' ');
   if (tex.isEmpty) return '';
   final written = '\$$tex\$';
-  final reads =
-      mayFollowDollar(next, 0) && MathDelimiter.dollars.readsWhole(written);
+  // No rule looks further than this.
+  final reads = MathDelimiter.dollars.readsWhole(
+    written,
+    before: before.isEmpty ? '' : before[before.length - 1],
+    after: after.substring(0, min(3, after.length)),
+  );
   // A backtick before a dollar would end the other form; TeX does not mind
   // a space there.
   return reads ? written : '\$`${tex.replaceAll(r'`$', r'` $')}`\$';
@@ -670,12 +742,14 @@ final class _Source {
         if (text[at] == '[' || text[at] == ']') escape(at);
       }
     }
-    // Markup in an address would become part of it, so there the address
-    // must not become a link, and neither must one inside of a link.
+    // Markup in an address would become part of it, and so would the backslash
+    // before a tag. There the address must not become a link, and neither must
+    // one inside of a link.
+    final addresses = <(int, int)>[];
     for (final word in _nonSpace.allMatches(text)) {
       final marks = _addressMark.allMatches(word[0]!);
       if (marks.isEmpty) continue;
-      var markup = word.end - 1;
+      var markup = escapes.contains(word.end) ? word.end : word.end - 1;
       while (markup >= word.start &&
           literal[markup] &&
           !escapes.contains(markup)) {
@@ -683,18 +757,37 @@ final class _Source {
       }
       for (final mark in marks) {
         final at = word.start + mark.start;
-        if (inLink[at] || at < markup) escape(at);
+        if (inLink[at] || at < markup) {
+          escape(at);
+        } else if (addresses.lastOrNull?.$2 != word.end) {
+          addresses.add((at, word.end));
+        }
       }
     }
-    return _written(text, literal, escapes, isHtml: isHtml);
+    return _written(
+      text,
+      literal,
+      escapes,
+      inAddress: _mask(text.length, addresses),
+      references: {
+        // Readers trim all whitespace, but a reference to it only at the
+        // start of a paragraph.
+        if (_isOtherSpace(charAt(0)) && place != InlinePlace.paragraph) 0,
+        if (_isOtherSpace(charAt(text.length - 1))) text.length - 1,
+      },
+      isHtml: isHtml,
+    );
   }
 
-  /// [text] with [escapes] applied, and with those of its [literal] dollars
-  /// escaped that would open math then.
+  /// [text] with [escapes] applied and with [references] for characters, and
+  /// with those of its [literal] dollars escaped that would open math then. A
+  /// dollar [inAddress] opens none.
   String _written(
     String text,
     List<bool> literal,
     Set<int> escapes, {
+    required List<bool> inAddress,
+    required Set<int> references,
     required bool isHtml,
   }) {
     String escaped(String char, {bool asReference = false}) =>
@@ -710,8 +803,12 @@ final class _Source {
     final dollars = <int>{};
     for (var at = 0; at < text.length; at++) {
       final char = text[at];
-      if (char == r'$' && literal[at]) dollars.add(out.length);
-      if (escapes.contains(at)) {
+      if (char == r'$' && literal[at] && !inAddress[at]) {
+        dollars.add(out.length);
+      }
+      if (references.contains(at) && literal[at]) {
+        out.write(char == '\u00A0' ? '&nbsp;' : '&#${char.codeUnitAt(0)};');
+      } else if (escapes.contains(at)) {
         final isMath = char == ']' || char == '[' && at < lastCloser;
         out.write(escaped(char, asReference: isMath));
       } else {
@@ -774,14 +871,14 @@ final _ascii = RegExp(r'[!-/:-@\[-`{-~]');
 final _tag = RegExp(r'<(?:[a-z/!?]|[^\s<>]*@)', caseSensitive: false);
 
 /// Hashes at the end of a heading, which would be dropped.
-final _closingHashes = RegExp(r'(?:^|[ \t])#+[ \t]*$');
+final _closingHashes = RegExp(r'(?:^|\s)#+[ \t]*$');
 
 /// The characters without which an address is plain text.
 final _addressMark = RegExp(
   r'(?<=\w):(?=//)|(?<=www)\.|(?<=[-\w.+])@(?=[-\w])',
   caseSensitive: false,
 );
-final _nonSpace = RegExp(r'[^\s<]+');
+final _nonSpace = RegExp(r'[^ \t\n\v\f\r<]+');
 
 /// What starts a block at the start of a line, up to and including the
 /// character to escape: a heading, list item, quote, setext underline,

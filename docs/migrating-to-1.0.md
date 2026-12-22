@@ -194,6 +194,10 @@ final adapter = HtmlAdapter(
 );
 ```
 
+Without a `baseUrl`, relative links stay as they are, and
+`allowRelativeImages: true` does the same for images. Your app then has to
+find them.
+
 ### Theme
 
 0.0.x read the Material theme by itself. 1.0 does not depend on Material, so
@@ -903,8 +907,9 @@ These compile and run, so look for them.
   their links and sizes. Tags inside a line of text, such as `<b>`, `<sup>`,
   `<br>`, `<a>` and `<img>`, still work.
 - **Markdown math is read as math.** `$x$` becomes a formula, shown as TeX
-  source without `tagflow_math`. Prices such as `$5 and $10` stay text. Turn it
-  off with `MarkdownAdapter(math: false)`.
+  source without `tagflow_math`, and so do `\(x\)` and `\[ x^2 \]`. Prices such
+  as `$5 and $10` and escaped brackets such as `\[note\]` stay text. Turn it off
+  with `MarkdownAdapter(math: false)`.
 - **`> [!NOTE]` and footnotes** now render as callouts and footnotes.
 - **Ids are different.** Generated ids were paths such as `0.1`; now they are
   `b0`, `b1` and `b1.0`. The HTML `id` of a paragraph, heading, list or other

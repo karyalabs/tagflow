@@ -219,6 +219,7 @@ void main() {
       ('display math', 'so\n\$\$\nx^2\n', 'so'),
       ('a math fence', 'so\n\n```math\nx^2', 'so'),
       ('TeX math', r'so \(x', 'so'),
+      ('what may be an escaped link', r'so \[x^2\]', 'so'),
       ('a price', r'costs $5 or', r'costs \$5 or'),
       ('a footnote reference', 'a[^b] c', 'a<sup>1</sup> c'),
       ('a reference link', 'a [b][c] d', 'a b d'),
