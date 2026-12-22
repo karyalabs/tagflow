@@ -54,7 +54,7 @@ void main() {
         .state<SelectableRegionState>(find.byType(SelectableRegion))
         .selectAll();
     await tester.pump();
-    expect(copied, 'See \$x+y\$ now.\n\$\$z\$\$');
+    expect(copied, 'See \$x+y\$ now.\n\$\$z\$\$\n');
 
     await tester.tap(find.byType(TagflowSelectable).first);
     expect(opened, [Uri.parse('https://a.com')]);

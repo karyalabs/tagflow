@@ -72,19 +72,26 @@ class _TagflowReaderViewState extends State<TagflowReaderView> {
   final _active = ValueNotifier<String?>(null);
   final _target = ValueNotifier<(String, int?)?>(null);
   late final _expanded = ValueNotifier(_reader.expanded);
-  bool _focused = false;
+  FocusNode? _ownNode;
+
+  FocusNode get _node => widget.focusNode ?? (_ownNode ??= FocusNode());
 
   DocumentReader get _reader => widget.reader;
 
   @override
   void initState() {
     super.initState();
+    _node.addListener(_sync);
     _listen();
   }
 
   @override
   void didUpdateWidget(TagflowReaderView oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (oldWidget.focusNode != widget.focusNode) {
+      (oldWidget.focusNode ?? _ownNode)?.removeListener(_sync);
+      _node.addListener(_sync);
+    }
     if (oldWidget.reader != widget.reader) {
       unawaited(_transitions?.cancel());
       _listen();
@@ -95,6 +102,8 @@ class _TagflowReaderViewState extends State<TagflowReaderView> {
   @override
   void dispose() {
     unawaited(_transitions?.cancel());
+    _node.removeListener(_sync);
+    _ownNode?.dispose();
     _active.dispose();
     _target.dispose();
     _expanded.dispose();
@@ -112,8 +121,10 @@ class _TagflowReaderViewState extends State<TagflowReaderView> {
     });
   }
 
+  // A link or button inside the document that has the focus shows it, and
+  // the cursor comes back with the keys.
   void _sync() {
-    final unit = _focused ? _reader.activeUnit : null;
+    final unit = _node.hasPrimaryFocus ? _reader.activeUnit : null;
     _active.value = unit?.id;
     _target.value = switch (unit == null ? null : _reader.activeTarget) {
       LinkTarget(:final blockId, :final position) => (blockId, position),
@@ -196,6 +207,9 @@ class _TagflowReaderViewState extends State<TagflowReaderView> {
       valueListenable: _expanded,
       builder: (buildContext, expanded, child) => TagflowDisclosure(
         summary: summary,
+        semanticLabel: block.summary.any((span) => span.link != null)
+            ? plainText(block.summary)
+            : null,
         expanded: expanded.contains(block.id),
         theme: context.theme,
         highlighted: TagflowHighlight.controlOf(buildContext, block.id),
@@ -218,13 +232,9 @@ class _TagflowReaderViewState extends State<TagflowReaderView> {
 
   @override
   Widget build(BuildContext context) => Focus(
-    focusNode: widget.focusNode,
+    focusNode: _node,
     autofocus: widget.autofocus,
     onKeyEvent: _onKey,
-    onFocusChange: (focused) {
-      _focused = focused;
-      _sync();
-    },
     child: ValueListenableBuilder(
       valueListenable: _target,
       builder: (_, target, child) => TagflowHighlight(

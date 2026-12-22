@@ -381,7 +381,6 @@ List<ReadingUnit> readingUnits(
                 .takeWhile((child) => child is ParagraphBlock)
                 .cast<ParagraphBlock>()
                 .toList();
-            final spans = [for (final p in lead) ...p.spans];
             units.add(
               ReadingUnit(
                 id: item.id,
@@ -390,7 +389,7 @@ List<ReadingUnit> readingUnits(
                     label: strings.listItem(
                       index + 1,
                       items.length,
-                      say(spans),
+                      lead.map((text) => say(text.spans)).join(' '),
                       number: ordered ? start + index : null,
                     ),
                   ),

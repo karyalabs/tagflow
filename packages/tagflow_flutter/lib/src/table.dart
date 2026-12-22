@@ -1,6 +1,7 @@
 import 'package:flutter/rendering.dart';
 import 'package:flutter/widgets.dart' hide TableCell;
-import 'package:tagflow/tagflow.dart' show ColumnAlignment, TableBlock;
+import 'package:tagflow/tagflow.dart'
+    show ColumnAlignment, ParagraphBlock, TableBlock, TableCell;
 import 'package:tagflow_flutter/src/block_context.dart';
 import 'package:tagflow_flutter/src/selection.dart';
 
@@ -50,8 +51,10 @@ Widget buildTable(TagflowBlockContext context, TableBlock table) {
                     alignment: table.columns[c],
                     isHeader: r < table.headerRows,
                     child: SelectableBlocks(
-                      child: (r < table.headerRows ? header : context)
-                          .renderAll(cell.children),
+                      child: _content(
+                        r < table.headerRows ? header : context,
+                        cell,
+                      ),
                     ),
                   ),
               ],
@@ -61,6 +64,16 @@ Widget buildTable(TagflowBlockContext context, TableBlock table) {
     ),
   );
 }
+
+// An empty cell can be selected too, so what is copied keeps its columns.
+Widget _content(TagflowBlockContext context, TableCell cell) =>
+    switch (cell.children) {
+      [] || [ParagraphBlock(spans: [])] => TagflowSelectable(
+        text: '',
+        child: context.text(const []),
+      ),
+      final children => context.renderAll(children),
+    };
 
 // Narrow enough for a number, wide enough that a sentence wraps at a
 // readable measure rather than stretching the table.

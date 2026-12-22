@@ -46,6 +46,7 @@ Widget buildBuiltIn(TagflowBlockContext context, Block block) {
       Builder(
         builder: (buildContext) => TagflowDisclosure(
           summary: context.text(summary),
+          semanticLabel: _hasLink(context, summary) ? plainText(summary) : null,
           initiallyExpanded: initiallyExpanded,
           theme: theme,
           highlighted: TagflowHighlight.controlOf(buildContext, block.id),
@@ -103,10 +104,9 @@ Widget _listItem(TagflowBlockContext context, ListItem item) {
     _ => (1, null),
   };
   final label = context.strings.listItem(position + 1, count, number: number);
-  final lead = [
-    for (final child in item.children.takeWhile((it) => it is ParagraphBlock))
-      ...(child as ParagraphBlock).spans,
-  ];
+  final lead = item.children
+      .takeWhile((child) => child is ParagraphBlock)
+      .cast<ParagraphBlock>();
   final onTask = context.onTask;
   final toggle = item.checked == null || onTask == null
       ? null
@@ -129,8 +129,8 @@ Widget _listItem(TagflowBlockContext context, ListItem item) {
       onTap: toggle,
       // A link in the text keeps it apart from the checkbox, which would
       // then have no name.
-      label: lead.any((span) => span.link != null) && context.onLink != null
-          ? '$label, ${plainText(lead)}'
+      label: lead.any((text) => _hasLink(context, text.spans))
+          ? '$label, ${lead.map((text) => plainText(text.spans)).join(' ')}'
           : label,
     ),
   };
@@ -172,6 +172,9 @@ Widget _listItem(TagflowBlockContext context, ListItem item) {
           ),
   );
 }
+
+bool _hasLink(TagflowBlockContext context, List<Span> spans) =>
+    context.onLink != null && spans.any((span) => span.link != null);
 
 Widget _checkbox(
   TagflowBlockContext context,
@@ -368,6 +371,7 @@ class TagflowDisclosure extends StatefulWidget {
     this.onExpandedChanged,
     this.theme,
     this.highlighted = false,
+    this.semanticLabel,
     super.key,
   });
 
@@ -392,6 +396,11 @@ class TagflowDisclosure extends StatefulWidget {
   /// Whether the summary shows its focus outline without the focus, for a
   /// cursor that is on it. See `TagflowHighlight`.
   final bool highlighted;
+
+  /// What a screen reader calls the button. Only a [summary] with a link in
+  /// it needs one: the link is something of its own to a screen reader, and
+  /// takes the text with it.
+  final String? semanticLabel;
 
   @override
   State<TagflowDisclosure> createState() => _DisclosureState();
@@ -421,6 +430,7 @@ class _DisclosureState extends State<TagflowDisclosure> {
           // Its own node, or what is around it would read as the button.
           container: true,
           button: true,
+          label: widget.semanticLabel,
           expanded: _expanded,
           onTap: _toggle,
           child: Control(

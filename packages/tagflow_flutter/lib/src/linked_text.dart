@@ -1,4 +1,5 @@
 import 'package:flutter/gestures.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter/widgets.dart';
 import 'package:tagflow/tagflow.dart' show Span;
 import 'package:tagflow_flutter/src/control.dart';
@@ -21,31 +22,40 @@ Iterable<(Uri? link, List<Span> spans)> linkRuns(List<Span> spans) sync* {
 /// Makes [inline], text or a widget of any registry builder, act as a link.
 ///
 /// A builder's own recognizers stay as they are. [outline] is the color of
-/// the focus outline while the link has one.
+/// the focus outline, which shows while [isOutlined].
 InlineSpan linked(
   InlineSpan inline, {
   required VoidCallback onTap,
   required GestureRecognizer Function() recognizer,
-  Color? outline,
+  required Color outline,
+  required bool isOutlined,
 }) => switch (inline) {
   TextSpan(recognizer: null) => TextSpan(
     text: inline.text,
-    style: outline == null
-        ? inline.style
-        : (inline.style ?? const TextStyle()).copyWith(
+    style: isOutlined
+        ? (inline.style ?? const TextStyle()).copyWith(
             background: Paint()
               ..color = outline
               ..style = PaintingStyle.stroke
               ..strokeWidth = 2,
-          ),
+          )
+        : inline.style,
     recognizer: inline.text == null ? null : recognizer(),
     mouseCursor: SystemMouseCursors.click,
+    onEnter: inline.onEnter,
+    onExit: inline.onExit,
     semanticsLabel: inline.semanticsLabel,
     locale: inline.locale,
     spellOut: inline.spellOut,
     children: [
       for (final child in inline.children ?? const <InlineSpan>[])
-        linked(child, onTap: onTap, recognizer: recognizer, outline: outline),
+        linked(
+          child,
+          onTap: onTap,
+          recognizer: recognizer,
+          outline: outline,
+          isOutlined: isOutlined,
+        ),
     ],
   ),
   WidgetSpan(:final child) => WidgetSpan(
@@ -62,15 +72,38 @@ InlineSpan linked(
         excludeFromSemantics: true,
         child: MouseRegion(
           cursor: SystemMouseCursors.click,
-          child: outline == null
-              ? child
-              : FocusOutline(visible: true, color: outline, child: child),
+          // For what is selectable in there, which has a cursor of its own.
+          child: DefaultSelectionStyle.merge(
+            mouseCursor: SystemMouseCursors.click,
+            child: FocusOutline(
+              visible: isOutlined,
+              color: outline,
+              child: child,
+            ),
+          ),
         ),
       ),
     ),
   ),
   _ => inline,
 };
+
+/// Marks the link at [position] among the links of a text, so that its place
+/// on the page can be found.
+class LinkSpan extends TextSpan {
+  /// Creates a link made of [children].
+  const LinkSpan(this.position, {required super.children});
+
+  /// The position of the link in reading order, counted from 0.
+  final int position;
+
+  @override
+  bool operator ==(Object other) =>
+      super == other && other is LinkSpan && other.position == position;
+
+  @override
+  int get hashCode => Object.hash(super.hashCode, position);
+}
 
 /// The tap recognizers of the links in one text, kept between builds so
 /// that a tap that is under way when the text changes still ends on the
@@ -139,7 +172,25 @@ class LinkedText extends StatefulWidget {
 
 class _LinkedTextState extends State<LinkedText> {
   final _recognizers = LinkRecognizers();
-  int? _focused;
+  late var _links = _keysOf(widget.links);
+  (Uri, int)? _focused;
+
+  // A link is known by where it goes and how many before it go there too, so
+  // it keeps the focus while the text around it changes.
+  static List<(Uri, int)> _keysOf(List<Uri> links) {
+    final counts = <Uri, int>{};
+    return [
+      for (final link in links)
+        (link, counts.update(link, (count) => count + 1, ifAbsent: () => 0)),
+    ];
+  }
+
+  @override
+  void didUpdateWidget(LinkedText oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    _links = _keysOf(widget.links);
+    if (!_links.contains(_focused)) _focused = null;
+  }
 
   @override
   void dispose() {
@@ -148,12 +199,13 @@ class _LinkedTextState extends State<LinkedText> {
   }
 
   // Only a widget can take the focus, and a link is a piece of text. So
-  // each link has an invisible stop the size of the text, underneath it.
-  Widget _stop(int index, Uri link) => Positioned.fill(
+  // each link has an invisible stop underneath the text.
+  Widget _stop(int index, (Uri, int) link) => Positioned.fill(
+    key: ValueKey(link),
     child: Actions(
       actions: {
         ActivateIntent: CallbackAction<ActivateIntent>(
-          onInvoke: (_) => widget.onLink(link),
+          onInvoke: (_) => widget.onLink(link.$1),
         ),
       },
       child: Focus(
@@ -161,27 +213,109 @@ class _LinkedTextState extends State<LinkedText> {
         includeSemantics: false,
         onFocusChange: (hasFocus) => setState(() {
           if (hasFocus) {
-            _focused = index;
-          } else if (_focused == index) {
+            _focused = link;
+          } else if (_focused == link) {
             _focused = null;
           }
         }),
-        child: const SizedBox.expand(),
+        child: _LinkStop(index),
       ),
     ),
   );
 
   @override
   Widget build(BuildContext context) {
-    final outlined =
-        _focused ?? TagflowHighlight.linkOf(context, widget.blockId);
+    final focused = _links.indexWhere((link) => link == _focused);
+    final outlined = focused < 0
+        ? TagflowHighlight.linkOf(context, widget.blockId)
+        : focused;
     return Stack(
       fit: StackFit.passthrough,
       clipBehavior: Clip.none,
       children: [
-        for (final (index, link) in widget.links.indexed) _stop(index, link),
+        for (final (index, link) in _links.indexed) _stop(index, link),
         _recognizers.collect(() => widget.builder(_recognizers, outlined)),
       ],
     );
+  }
+}
+
+/// Fills the box of a text for the link at [position] in it, and gives the
+/// place of that link as its own: a text can be taller than the screen, and
+/// what scrolls into view with the focus should be the link.
+class _LinkStop extends LeafRenderObjectWidget {
+  const _LinkStop(this.position);
+
+  final int position;
+
+  @override
+  RenderObject createRenderObject(BuildContext context) =>
+      _RenderLinkStop(position);
+
+  @override
+  void updateRenderObject(BuildContext context, _RenderLinkStop renderObject) =>
+      renderObject.position = position;
+}
+
+class _RenderLinkStop extends RenderBox {
+  _RenderLinkStop(this.position);
+
+  int position;
+
+  @override
+  bool get sizedByParent => true;
+
+  @override
+  Size computeDryLayout(BoxConstraints constraints) => constraints.biggest;
+
+  @override
+  Rect get paintBounds => _link ?? super.paintBounds;
+
+  @override
+  Rect get semanticBounds => _link ?? super.semanticBounds;
+
+  // Where the link starts. The rest of one that wraps is on the next lines,
+  // and counting those in would put it before links on the same line.
+  Rect? get _link {
+    Rect? found;
+    void visit(RenderObject box) {
+      if (found != null) return;
+      if (box is RenderParagraph) {
+        if (_rangeIn(box.text) case final range?) {
+          final boxes = box.getBoxesForSelection(range);
+          if (boxes.isEmpty) return;
+          found = MatrixUtils.transformRect(
+            box.getTransformTo(this),
+            boxes.first.toRect(),
+          );
+        }
+        return;
+      }
+      box.visitChildren(visit);
+    }
+
+    // The text is beside the stop, in the same stack.
+    parent?.visitChildren(visit);
+    return found;
+  }
+
+  TextSelection? _rangeIn(InlineSpan text) {
+    var offset = 0;
+    TextSelection? visit(InlineSpan span) {
+      final start = offset;
+      if (span is TextSpan) {
+        offset += span.text?.length ?? 0;
+        for (final child in span.children ?? const <InlineSpan>[]) {
+          if (visit(child) case final found?) return found;
+        }
+      } else {
+        offset++;
+      }
+      return span is LinkSpan && span.position == position
+          ? TextSelection(baseOffset: start, extentOffset: offset)
+          : null;
+    }
+
+    return visit(text);
   }
 }

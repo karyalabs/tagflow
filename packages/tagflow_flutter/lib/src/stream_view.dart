@@ -29,6 +29,9 @@ import 'package:tagflow_flutter/src/view_scope.dart';
 /// keep their state. Blocks that an update adds fade in briefly, unless
 /// the platform asks for reduced motion; blocks of [initial] show at once.
 ///
+/// Pass a broadcast stream, as `MarkdownStream.updates` is, when the view can
+/// leave the page and come back.
+///
 /// An error on [updates] leaves the document as it is: listen to the stream
 /// yourself to tell the person about it. The view does not own [updates];
 /// whoever created the producer closes it.
@@ -45,7 +48,7 @@ class TagflowStreamView extends StatefulWidget {
     this.selectable = false,
     this.onCopyCode,
     super.key,
-  });
+  }) : _stream = null;
 
   /// Creates a view of what [stream] has read so far and everything it
   /// reads from now on. Pass another stream to show another answer.
@@ -59,8 +62,13 @@ class TagflowStreamView extends StatefulWidget {
     this.selectable = false,
     this.onCopyCode,
     super.key,
-  }) : updates = stream.updates,
-       initial = stream.document;
+  }) : _stream = stream,
+       updates = stream.updates,
+       initial = null;
+
+  // Read when the view starts to listen, so nothing is lost between the
+  // widget and its first frame.
+  final MarkdownStream? _stream;
 
   /// The updates to render.
   final Stream<DocumentUpdate> updates;
@@ -95,7 +103,12 @@ class TagflowStreamView extends StatefulWidget {
 
 class _TagflowStreamViewState extends State<TagflowStreamView> {
   StreamSubscription<DocumentUpdate>? _updates;
-  TagflowDocument? _document;
+  late TagflowDocument _document;
+  var _hasUpdates = false;
+
+  // Told apart by number, so that another stream starts with new blocks
+  // although its ids are the same.
+  var _streams = 0;
 
   @override
   void initState() {
@@ -106,9 +119,14 @@ class _TagflowStreamViewState extends State<TagflowStreamView> {
   @override
   void didUpdateWidget(TagflowStreamView oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.updates == widget.updates) return;
+    if (oldWidget.updates == widget.updates) {
+      if (!_hasUpdates && widget.initial != oldWidget.initial) {
+        _document = widget.initial ?? TagflowDocument.empty();
+      }
+      return;
+    }
     unawaited(_updates?.cancel());
-    _document = null;
+    _streams++;
     _listen();
   }
 
@@ -118,10 +136,18 @@ class _TagflowStreamViewState extends State<TagflowStreamView> {
     super.dispose();
   }
 
-  void _listen() => _updates = widget.updates.listen(
-    (update) => setState(() => _document = update.document),
-    onError: (Object _) {},
-  );
+  void _listen() {
+    _hasUpdates = false;
+    _document =
+        widget._stream?.document ?? widget.initial ?? TagflowDocument.empty();
+    _updates = widget.updates.listen(
+      (update) => setState(() {
+        _document = update.document;
+        _hasUpdates = true;
+      }),
+      onError: (Object _) {},
+    );
+  }
 
   @override
   Widget build(BuildContext context) => ViewScopeBuilder(
@@ -133,12 +159,15 @@ class _TagflowStreamViewState extends State<TagflowStreamView> {
       onImage: widget.onImage,
       onCopyCode: widget.onCopyCode,
     ),
-    builder: (context, scope) => buildDocument(
-      context,
-      document: _document ?? widget.initial ?? TagflowDocument.empty(),
-      scope: scope,
-      selectable: widget.selectable,
-      entrance: _document == null ? BlockEntrance.appear : BlockEntrance.fadeIn,
+    builder: (context, scope) => KeyedSubtree(
+      key: ValueKey(_streams),
+      child: buildDocument(
+        context,
+        document: _document,
+        scope: scope,
+        selectable: widget.selectable,
+        entrance: _hasUpdates ? BlockEntrance.fadeIn : BlockEntrance.appear,
+      ),
     ),
   );
 }

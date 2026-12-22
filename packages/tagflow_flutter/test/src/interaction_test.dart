@@ -165,9 +165,9 @@ First **bold** text.
 - one
 - [x] two
 
-| a | b |
-|---|---|
-| c | d |
+| a | b | c |
+|---|---|---|
+| d |   | f |
 '''),
             ),
           ),
@@ -184,8 +184,34 @@ First **bold** text.
 
     expect(
       selected?.plainText,
-      'Title\nFirst bold text.\n• one\n[x] two\na\tb\nc\td',
+      // The line break at the end is for a view that follows.
+      'Title\nFirst bold text.\n• one\n[x] two\na\tb\tc\nd\t\tf\n',
     );
+  });
+
+  testWidgets('should copy right-to-left rows as they are read', (
+    tester,
+  ) async {
+    SelectedContent? selected;
+    await tester.pumpWidget(
+      _app(
+        direction: TextDirection.rtl,
+        SelectableRegion(
+          selectionControls: emptyTextSelectionControls,
+          onSelectionChanged: (content) => selected = content,
+          child: TagflowView(
+            document: _markdown('- one\n\n  | a | b |\n  |-|-|'),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    tester
+        .state<SelectableRegionState>(find.byType(SelectableRegion))
+        .selectAll();
+    await tester.pump();
+
+    expect(selected?.plainText, '• one\na\tb\n');
   });
 
   testWidgets('should select a TagflowSelectable as a whole', (tester) async {
@@ -226,9 +252,71 @@ First **bold** text.
     await gesture.moveTo(
       tester.getCenter(find.byType(TagflowSelectable)) - const Offset(5, 0),
     );
-    await gesture.up();
     await tester.pump();
     expect(selected?.plainText, 'Party ');
+
+    // The box is shorter than its line, which is what counts.
+    for (final y in [text.top + 2, text.bottom - 2]) {
+      await gesture.moveTo(Offset(text.right - 1, y));
+      await tester.pump();
+      expect(selected?.plainText, 'Party :tada: time');
+    }
+
+    // Where both ends are on one side of the box, nothing of it is taken.
+    await gesture.moveTo(text.centerLeft + const Offset(30, 0));
+    await gesture.up();
+    await tester.pump();
+    Actions.invoke(
+      FocusManager.instance.primaryFocus!.context!,
+      const ExtendSelectionToDocumentBoundaryIntent(
+        forward: true,
+        collapseSelection: false,
+      ),
+    );
+    await tester.pump();
+    expect(selected?.plainText, 'Party :tada: time');
+  });
+
+  testWidgets('should scroll to a focused link rather than its paragraph', (
+    tester,
+  ) async {
+    final links = [
+      for (final path in ['1', '2']) Uri.parse('https://a.com/$path'),
+    ];
+    TagflowDocument page(List<Uri> links) => TagflowDocument(
+      blocks: [
+        ParagraphBlock(
+          id: 'p',
+          spans: [
+            for (final link in links) ...[
+              Span('word ' * 800),
+              Span('link', link: link),
+            ],
+          ],
+        ),
+      ],
+    );
+    final opened = <Uri>[];
+    Widget app(List<Uri> links) =>
+        _app(TagflowView(document: page(links), onLink: opened.add));
+    await tester.pumpWidget(app(links));
+    final position = tester
+        .state<ScrollableState>(find.byType(Scrollable).first)
+        .position;
+    final paragraph = tester.getSize(find.byType(TagflowView)).height;
+    await tester.pump();
+
+    await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+    await tester.pumpAndSettle();
+    expect(position.pixels, closeTo(paragraph / 2, 600));
+    await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+    await tester.pumpAndSettle();
+    expect(position.pixels, closeTo(position.maxScrollExtent, 20));
+
+    // The focus stays on the link when one before it goes.
+    await tester.pumpWidget(app([links.last]));
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    expect(opened, [links.last]);
   });
 
   testWidgets('should start over with another stream and survive errors', (

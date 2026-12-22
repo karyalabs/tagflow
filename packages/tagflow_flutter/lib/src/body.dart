@@ -41,7 +41,8 @@ Widget buildDocument(
       space: scope.theme.spaceBetween,
     ),
   };
-  final joined = SelectableBlocks(child: content);
+  // Inside an app's own selection area, other views may follow this one.
+  final joined = SelectableBlocks(endsLine: !selectable, child: content);
   return selectable
       ? SelectableRegion(
           selectionControls: emptyTextSelectionControls,

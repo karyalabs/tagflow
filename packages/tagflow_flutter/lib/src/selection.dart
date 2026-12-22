@@ -1,4 +1,5 @@
 import 'dart:math' as math;
+import 'dart:ui' show BoxHeightStyle;
 
 import 'package:flutter/rendering.dart';
 import 'package:flutter/scheduler.dart';
@@ -29,14 +30,13 @@ class TagflowSelectable extends StatelessWidget {
   Widget build(BuildContext context) {
     final registrar = SelectionContainer.maybeOf(context);
     if (registrar == null) return child;
+    final style = DefaultSelectionStyle.of(context);
     return MouseRegion(
-      cursor: SystemMouseCursors.text,
+      cursor: style.mouseCursor ?? SystemMouseCursors.text,
       child: _SelectableBox(
         text: text,
         registrar: registrar,
-        color:
-            DefaultSelectionStyle.of(context).selectionColor ??
-            DefaultSelectionStyle.defaultColor,
+        color: style.selectionColor ?? DefaultSelectionStyle.defaultColor,
         child: child,
       ),
     );
@@ -84,7 +84,8 @@ class _RenderSelectableBox extends RenderProxyBox
   }
 
   // Where each edge of the selection is, or null while it is not known. The
-  // box is taken as a whole, so an edge is before it or after it.
+  // box is taken as a whole, so an edge is before it or after it, which is
+  // left or right in any language, as Flutter orders what shares a line.
   _Edge? _start;
   _Edge? _end;
   LayerLink? _startHandle;
@@ -98,25 +99,32 @@ class _RenderSelectableBox extends RenderProxyBox
 
   @override
   SelectionGeometry get value {
-    if (!_isSelected) {
+    final (start, end) = (_start, _end);
+    if (start == null || end == null) {
       return const SelectionGeometry(
         status: SelectionStatus.none,
         hasContent: true,
       );
     }
+    // Both edges on one side are a selection too, an empty one. Flutter
+    // counts on its points to know that the selection passed by here.
     SelectionPoint point(_Edge edge) => SelectionPoint(
       localPosition: edge == _Edge.before ? _box.bottomLeft : _box.bottomRight,
       lineHeight: size.height,
-      handleType: edge == _Edge.before
+      handleType: !_isSelected
+          ? TextSelectionHandleType.collapsed
+          : edge == _Edge.before
           ? TextSelectionHandleType.left
           : TextSelectionHandleType.right,
     );
     return SelectionGeometry(
-      status: SelectionStatus.uncollapsed,
+      status: _isSelected
+          ? SelectionStatus.uncollapsed
+          : SelectionStatus.collapsed,
       hasContent: true,
-      startSelectionPoint: point(_start!),
-      endSelectionPoint: point(_end!),
-      selectionRects: [_box],
+      startSelectionPoint: point(start),
+      endSelectionPoint: point(end),
+      selectionRects: [if (_isSelected) _box],
     );
   }
 
@@ -139,13 +147,7 @@ class _RenderSelectableBox extends RenderProxyBox
   SelectionResult dispatchSelectionEvent(SelectionEvent event) {
     switch (event) {
       case SelectionEdgeUpdateEvent():
-        final point = globalToLocal(event.globalPosition);
-        final result = SelectionUtils.getResultBasedOnRect(_box, point);
-        final edge = switch (result) {
-          SelectionResult.previous => _Edge.before,
-          SelectionResult.next => _Edge.after,
-          _ => point.dx < size.width / 2 ? _Edge.before : _Edge.after,
-        };
+        final (result, edge) = _hit(event.globalPosition);
         event.type == SelectionEventType.startEdgeUpdate
             ? _select(edge, _end)
             : _select(_start, edge);
@@ -159,8 +161,15 @@ class _RenderSelectableBox extends RenderProxyBox
       case SelectWordSelectionEvent() || SelectParagraphSelectionEvent():
         _select(_Edge.before, _Edge.after);
         return SelectionResult.end;
-      case GranularlyExtendSelectionEvent(:final forward, :final isEnd):
-        return _extend(forward: forward, isEnd: isEnd);
+      case GranularlyExtendSelectionEvent(
+        :final forward,
+        :final isEnd,
+        :final granularity,
+      ):
+        final result = _extend(forward: forward, isEnd: isEnd);
+        // To the end of the page does not stop here.
+        if (granularity != TextGranularity.document) return result;
+        return forward ? SelectionResult.next : SelectionResult.previous;
       case DirectionallyExtendSelectionEvent(:final direction, :final isEnd):
         final forward =
             direction == SelectionExtendDirection.forward ||
@@ -169,6 +178,56 @@ class _RenderSelectableBox extends RenderProxyBox
       default:
         return SelectionResult.none;
     }
+  }
+
+  // Which side of the box an edge of the selection at [globalPosition] is
+  // on, and whether it goes on to the text before or after.
+  (SelectionResult, _Edge) _hit(Offset globalPosition) {
+    // A scrollable around the box sends an edge that has left it to either
+    // end of the page.
+    if (globalPosition.isInfinite) {
+      return globalPosition.dy > 0
+          ? (SelectionResult.next, _Edge.after)
+          : (SelectionResult.previous, _Edge.before);
+    }
+    final point = globalToLocal(globalPosition);
+    final line = _line;
+    if (point.dy < line.top) return (SelectionResult.previous, _Edge.before);
+    if (point.dy > line.bottom) return (SelectionResult.next, _Edge.after);
+    return switch (point.dx / size.width) {
+      < 0 => (SelectionResult.previous, _Edge.before),
+      > 1 => (SelectionResult.next, _Edge.after),
+      < 0.5 => (SelectionResult.end, _Edge.before),
+      _ => (SelectionResult.end, _Edge.after),
+    };
+  }
+
+  // The line of text the box is in, as tall as the box when it is not in
+  // one. A box is often shorter than its line, and a pointer just above it
+  // is still beside it.
+  Rect get _line {
+    for (var around = parent; around != null; around = around.parent) {
+      if (around is RenderParagraph) {
+        final place = MatrixUtils.transformRect(getTransformTo(around), _box);
+        final offset = around.getPositionForOffset(place.center).offset;
+        for (final line in around.getBoxesForSelection(
+          TextSelection(
+            baseOffset: math.max(0, offset - 1),
+            extentOffset: offset + 1,
+          ),
+          boxHeightStyle: BoxHeightStyle.max,
+        )) {
+          final rect = line.toRect();
+          if (rect.contains(place.center)) {
+            return rect.expandToInclude(place).shift(-place.topLeft);
+          }
+        }
+        break;
+      }
+      // Only what is inline has the text right around it.
+      if (around is RenderFlex || around is RenderAbstractViewport) break;
+    }
+    return _box;
   }
 
   // Moves one edge of the selection by keyboard. The first press takes the
@@ -190,11 +249,12 @@ class _RenderSelectableBox extends RenderProxyBox
 
   @override
   SelectedContentRange? getSelection() {
-    if (!_isSelected) return null;
+    final (start, end) = (_start, _end);
+    if (start == null || end == null) return null;
     int offset(_Edge edge) => edge == _Edge.before ? 0 : contentLength;
     return SelectedContentRange(
-      startOffset: offset(_start!),
-      endOffset: offset(_end!),
+      startOffset: offset(start),
+      endOffset: offset(end),
     );
   }
 
@@ -270,6 +330,12 @@ class _SelectableBlocksState extends State<SelectableBlocks> {
   late final _delegate = _BlocksDelegate(endsLine: widget.endsLine);
 
   @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _delegate.direction = Directionality.of(context);
+  }
+
+  @override
   void dispose() {
     _delegate.dispose();
     super.dispose();
@@ -286,6 +352,7 @@ class _BlocksDelegate extends StaticSelectionContainerDelegate {
   _BlocksDelegate({required this.endsLine});
 
   final bool endsLine;
+  TextDirection direction = TextDirection.ltr;
 
   // Groups join the one around them after a frame, so a nested one would
   // wait for whatever happens to draw the next.
@@ -295,35 +362,51 @@ class _BlocksDelegate extends StaticSelectionContainerDelegate {
     SchedulerBinding.instance.ensureVisualUpdate();
   }
 
-  // Every paragraph, code block and list marker below is one selectable, in
-  // the order they are read. What is not separated by a line break sits side
-  // by side, so their places on screen tell the two apart.
+  @override
+  void didChangeSelectables() {
+    super.didChangeSelectables();
+    SchedulerBinding.instance.ensureVisualUpdate();
+  }
+
+  // Every paragraph, code block and list marker below is one selectable,
+  // from the top left to the bottom right. What is not separated by a line
+  // break sits side by side, so their places on screen tell the two apart.
   @override
   SelectedContent? getSelectedContent() {
-    final text = StringBuffer();
-    var isAtSpace = true;
+    final rows = <List<String>>[];
     Rect? last;
     for (final selectable in selectables) {
-      final selected = selectable.getSelectedContent()?.plainText ?? '';
-      if (selected.isEmpty) continue;
+      final range = selectable.getSelection();
+      if (range == null || range.startOffset == range.endOffset) continue;
+      final text = selectable.getSelectedContent()?.plainText;
+      if (text == null) continue;
       final rect = MatrixUtils.transformRect(
         selectable.getTransformTo(null),
         Offset.zero & selectable.size,
       );
-      if (last != null) {
-        if (!_isBeside(last, rect)) {
-          text.write('\n');
-        } else if (!isAtSpace) {
-          text.write('\t');
-        }
-      }
-      text.write(selected);
-      isAtSpace = selected.endsWith(' ');
+      if (last == null || !_isBeside(last, rect)) rows.add([]);
+      rows.last.add(text);
       last = rect;
     }
-    if (last == null) return null;
-    if (endsLine && _reachesEnd) text.write('\n');
-    return SelectedContent(plainText: '$text');
+    if (rows.isEmpty) return null;
+    final text = [
+      for (final row in rows)
+        _joined(direction == TextDirection.ltr ? row : row.reversed),
+    ].join('\n');
+    return SelectedContent(
+      plainText: endsLine && _reachesEnd ? '$text\n' : text,
+    );
+  }
+
+  static String _joined(Iterable<String> row) {
+    final text = StringBuffer(row.first);
+    var isAtSpace = row.first.endsWith(' ');
+    for (final part in row.skip(1)) {
+      if (!isAtSpace) text.write('\t');
+      text.write(part);
+      isAtSpace = part.endsWith(' ');
+    }
+    return '$text';
   }
 
   bool get _reachesEnd {

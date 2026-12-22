@@ -163,9 +163,9 @@ final class TagflowBlockContext {
   }) {
     final base = style ?? theme.paragraphStyle;
     final children = <InlineSpan>[];
-    var links = 0;
+    var position = 0;
     for (final (link, run) in linkRuns(spans)) {
-      final isOutlined = link != null && links++ == outlined;
+      final parts = <InlineSpan>[];
       for (final span in run) {
         final resolved = resolveStyle(buildContext, _styleFor(span, base));
         var inline =
@@ -185,10 +185,16 @@ final class TagflowBlockContext {
             inline,
             onTap: () => onLink!(link),
             recognizer: () => recognizers.of(link, onTap: () => onLink!(link)),
-            outline: isOutlined ? theme.focusColor : null,
+            outline: theme.focusColor,
+            isOutlined: position == outlined,
           );
         }
-        children.add(inline);
+        parts.add(inline);
+      }
+      if (link == null) {
+        children.addAll(parts);
+      } else {
+        children.add(LinkSpan(position++, children: parts));
       }
     }
     return TextSpan(
