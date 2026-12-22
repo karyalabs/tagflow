@@ -143,6 +143,22 @@ void main() {
       );
     });
 
+    test('JSON that nests too deeply', () {
+      Object? json = {'type': 'divider', 'id': 'x'};
+      for (var i = 0; i < 100000; i++) {
+        json = {
+          'type': 'quote',
+          'id': 'q$i',
+          'children': [json],
+        };
+      }
+      rejects(envelope([json]), '');
+      expect(
+        () => TagflowJson.decodeBlock(json),
+        throwsA(isA<DecodeException>()),
+      );
+    });
+
     test('duplicate ids', () {
       rejects(
         envelope([

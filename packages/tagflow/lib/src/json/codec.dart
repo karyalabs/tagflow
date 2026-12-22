@@ -16,7 +16,8 @@ const documentFormatVersion = 1;
 /// block type one to one, so there is no separate transport model.
 /// Decoding is strict. An unknown block type, an unknown mark, a missing
 /// field or a value of the wrong type fails with a [DecodeException] whose
-/// path points at the bad value.
+/// path points at the bad value, and so does JSON nested hundreds of levels
+/// deep.
 ///
 /// ```json
 /// {
@@ -61,6 +62,7 @@ abstract final class TagflowJson {
 
   /// Decodes a document envelope.
   static TagflowDocument decodeDocument(Object? json) {
+    _checkNesting(json, '');
     final envelope = format.decode(json);
     return _build(
       () => TagflowDocument(
@@ -77,8 +79,10 @@ abstract final class TagflowJson {
 
   /// Decodes a patch. Blocks inside it are decoded as strictly as a
   /// document.
-  static DocumentPatch decodePatch(Object? json) =>
-      Patch.fromJson(json, (op) => TreeOp.fromJson(op, decodeBlock));
+  static DocumentPatch decodePatch(Object? json) {
+    _checkNesting(json, '');
+    return Patch.fromJson(json, (op) => TreeOp.fromJson(op, decodeBlock));
+  }
 
   /// Encodes [blocks] without an envelope, for patches and embeds.
   static List<Object?> encodeBlocks(List<Block> blocks) => [
@@ -97,7 +101,10 @@ abstract final class TagflowJson {
     Object? json, {
     String path = '',
     bool assignIds = false,
-  }) => _blocks(json, path, assignIds ? '' : null);
+  }) {
+    _checkNesting(json, path);
+    return _blocks(json, path, assignIds ? '' : null);
+  }
 
   /// Decodes blocks; [parentId] is null when ids are required, or the id
   /// that assigned ids extend ('' at the top level).
@@ -206,8 +213,10 @@ abstract final class TagflowJson {
   };
 
   /// Decodes one block found at [path].
-  static Block decodeBlock(Object? json, {String path = ''}) =>
-      _block(json, path, null);
+  static Block decodeBlock(Object? json, {String path = ''}) {
+    _checkNesting(json, path);
+    return _block(json, path, null);
+  }
 
   static Block _block(Object? json, String path, String? assignedId) {
     final fields = _Reader(json, path);
@@ -370,6 +379,30 @@ T _build<T>(T Function() build, String path) {
       '${error.name ?? 'value'} ${error.message}: ${error.invalidValue}',
       path: path,
     );
+  }
+}
+
+/// How deeply JSON may nest, far past what a document needs. A block inside
+/// a block is two levels.
+const _maxNesting = 512;
+
+/// Rejects JSON that would overflow the stack of everything that walks the
+/// blocks. This check does not recurse itself.
+void _checkNesting(Object? json, String path) {
+  final open = [(json, 1)];
+  while (open.isNotEmpty) {
+    final (value, depth) = open.removeLast();
+    final children = switch (value) {
+      List<Object?>() => value,
+      Map<Object?, Object?>() => value.values,
+      _ => const <Object?>[],
+    };
+    if (depth > _maxNesting) {
+      throw DecodeException('nested too deeply', path: path);
+    }
+    for (final child in children) {
+      if (child is List || child is Map) open.add((child, depth + 1));
+    }
   }
 }
 

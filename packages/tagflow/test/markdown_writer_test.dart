@@ -42,6 +42,10 @@ b
           r'\$x$ \$\$b$ $\$c$ \$\$d$$ \$`e`$ [f] &#91;g] `\]` '
           '[h &#91;i&#93;](https://x.io) \n\n![j \\\$k\$](https://x.io/k.png)',
       'footnotes': 'See[^1].\n\n[^1]: The note.',
+      'lists in a row':
+          '- a\n\n* b\n\n+ c\n\n1. one[^1]\n   - d\n   * e\n\n'
+          '[^1]: The note.',
+      'bold bare URLs': '**https://x.io/a** *www.x.io* **me@x.io**',
     };
     for (final MapEntry(key: name, value: markdown) in samples.entries) {
       test('should round trip $name', () {

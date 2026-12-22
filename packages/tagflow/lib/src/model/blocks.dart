@@ -65,9 +65,10 @@ final class ParagraphBlock extends Block {
 
   @override
   bool operator ==(Object other) =>
+      identical(this, other) ||
       other is ParagraphBlock &&
-      other.id == id &&
-      _spans.equals(other.spans, spans);
+          other.id == id &&
+          _spans.equals(other.spans, spans);
 
   @override
   int get hashCode => Object.hash(id, _spans.hash(spans));
@@ -93,10 +94,11 @@ final class HeadingBlock extends Block {
 
   @override
   bool operator ==(Object other) =>
+      identical(this, other) ||
       other is HeadingBlock &&
-      other.id == id &&
-      other.level == level &&
-      _spans.equals(other.spans, spans);
+          other.id == id &&
+          other.level == level &&
+          _spans.equals(other.spans, spans);
 
   @override
   int get hashCode => Object.hash(id, level, _spans.hash(spans));
@@ -145,11 +147,12 @@ final class ListBlock extends ContainerBlock {
 
   @override
   bool operator ==(Object other) =>
+      identical(this, other) ||
       other is ListBlock &&
-      other.id == id &&
-      other.ordered == ordered &&
-      other.start == start &&
-      _blocks.equals(other.items, items);
+          other.id == id &&
+          other.ordered == ordered &&
+          other.start == start &&
+          _blocks.equals(other.items, items);
 
   @override
   int get hashCode => Object.hash(id, ordered, start, _blocks.hash(items));
@@ -177,10 +180,11 @@ final class ListItem extends ContainerBlock {
 
   @override
   bool operator ==(Object other) =>
+      identical(this, other) ||
       other is ListItem &&
-      other.id == id &&
-      other.checked == checked &&
-      _blocks.equals(other.children, children);
+          other.id == id &&
+          other.checked == checked &&
+          _blocks.equals(other.children, children);
 
   @override
   int get hashCode => Object.hash(id, checked, _blocks.hash(children));
@@ -202,9 +206,10 @@ final class QuoteBlock extends ContainerBlock {
 
   @override
   bool operator ==(Object other) =>
+      identical(this, other) ||
       other is QuoteBlock &&
-      other.id == id &&
-      _blocks.equals(other.children, children);
+          other.id == id &&
+          _blocks.equals(other.children, children);
 
   @override
   int get hashCode => Object.hash(id, _blocks.hash(children));
@@ -256,11 +261,12 @@ final class CalloutBlock extends ContainerBlock {
 
   @override
   bool operator ==(Object other) =>
+      identical(this, other) ||
       other is CalloutBlock &&
-      other.id == id &&
-      other.tone == tone &&
-      _spans.equals(other.title, title) &&
-      _blocks.equals(other.children, children);
+          other.id == id &&
+          other.tone == tone &&
+          _spans.equals(other.title, title) &&
+          _blocks.equals(other.children, children);
 
   @override
   int get hashCode =>
@@ -299,11 +305,12 @@ final class DisclosureBlock extends ContainerBlock {
 
   @override
   bool operator ==(Object other) =>
+      identical(this, other) ||
       other is DisclosureBlock &&
-      other.id == id &&
-      other.initiallyExpanded == initiallyExpanded &&
-      _spans.equals(other.summary, summary) &&
-      _blocks.equals(other.children, children);
+          other.id == id &&
+          other.initiallyExpanded == initiallyExpanded &&
+          _spans.equals(other.summary, summary) &&
+          _blocks.equals(other.children, children);
 
   @override
   int get hashCode => Object.hash(
@@ -434,6 +441,7 @@ final class TableCell {
 
   @override
   bool operator ==(Object other) =>
+      identical(this, other) ||
       other is TableCell && _blocks.equals(other.children, children);
 
   @override
@@ -484,11 +492,15 @@ final class TableBlock extends Block {
 
   @override
   bool operator ==(Object other) =>
+      identical(this, other) ||
       other is TableBlock &&
-      other.id == id &&
-      other.headerRows == headerRows &&
-      const ListEquality<ColumnAlignment>().equals(other.columns, columns) &&
-      const DeepCollectionEquality().equals(other.rows, rows);
+          other.id == id &&
+          other.headerRows == headerRows &&
+          const ListEquality<ColumnAlignment>().equals(
+            other.columns,
+            columns,
+          ) &&
+          const DeepCollectionEquality().equals(other.rows, rows);
 
   @override
   int get hashCode => Object.hash(
@@ -552,11 +564,12 @@ final class EmbedBlock extends ContainerBlock {
 
   @override
   bool operator ==(Object other) =>
+      identical(this, other) ||
       other is EmbedBlock &&
-      other.id == id &&
-      other.type == type &&
-      _json.equals(other.attributes, attributes) &&
-      _blocks.equals(other.children, children);
+          other.id == id &&
+          other.type == type &&
+          _json.equals(other.attributes, attributes) &&
+          _blocks.equals(other.children, children);
 
   @override
   int get hashCode =>
