@@ -1,5 +1,6 @@
 import 'package:flutter/widgets.dart';
 import 'package:tagflow/code.dart' show BuiltInHighlighter, Highlighter;
+import 'package:tagflow/tagflow.dart' show ImageBlock;
 import 'package:tagflow_flutter/src/block_context.dart';
 import 'package:tagflow_flutter/src/registry.dart';
 import 'package:tagflow_flutter/src/strings.dart';
@@ -12,7 +13,7 @@ import 'package:tagflow_flutter/src/view.dart';
 /// TagflowScope(
 ///   theme: TagflowTheme.from(palette: TagflowPalette.dark),
 ///   registry: tagflowMath, // from package:tagflow_math
-///   imageResolver: (url) => CachedNetworkImageProvider('$url'),
+///   imageResolver: loadImage, // your own image cache
 ///   child: const MyApp(),
 /// )
 /// ```
@@ -20,6 +21,9 @@ import 'package:tagflow_flutter/src/view.dart';
 /// Everything is optional. What a scope leaves out comes from the scope
 /// above it, or from the defaults. What differs from view to view, such as
 /// [TagflowView.onLink], stays on the view.
+///
+/// Documents render again when a setting changes, so keep registries and
+/// functions in variables rather than writing them inside `build`.
 class TagflowScope extends StatelessWidget {
   /// Creates a scope around [child].
   const TagflowScope({
@@ -43,8 +47,8 @@ class TagflowScope extends StatelessWidget {
   /// `PlainHighlighter` to turn highlighting off.
   final Highlighter? highlighter;
 
-  /// Turns image URLs into the providers that load them, for example to
-  /// use an app's image cache or to load assets. The default is
+  /// Makes the providers that load images, for example to use an app's image
+  /// cache or to load assets. The default is
   /// [NetworkImage].
   final TagflowImageResolver? imageResolver;
 
@@ -92,7 +96,8 @@ final class TagflowSettings {
           ?.settings ??
       const TagflowSettings();
 
-  static ImageProvider _network(Uri url) => NetworkImage(url.toString());
+  static ImageProvider _network(ImageBlock image) =>
+      NetworkImage('${image.url}');
 
   /// The theme, or null when no scope sets one.
   final TagflowTheme? theme;
@@ -103,7 +108,7 @@ final class TagflowSettings {
   /// The code highlighter.
   final Highlighter highlighter;
 
-  /// Turns image URLs into providers.
+  /// Makes the providers of images.
   final TagflowImageResolver imageResolver;
 
   /// The words tagflow puts on screen.

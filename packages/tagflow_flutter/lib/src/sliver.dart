@@ -3,8 +3,10 @@ import 'package:tagflow/tagflow.dart'
     show CodeBlock, ImageBlock, ListItem, TagflowDocument;
 import 'package:tagflow_flutter/src/block_context.dart';
 import 'package:tagflow_flutter/src/registry.dart';
+import 'package:tagflow_flutter/src/selection.dart';
 import 'package:tagflow_flutter/src/theme.dart';
 import 'package:tagflow_flutter/src/view.dart';
+import 'package:tagflow_flutter/src/view_scope.dart';
 
 /// Renders a [TagflowDocument] as a sliver that builds its top-level
 /// blocks lazily, as they scroll into view, so long documents scroll
@@ -64,22 +66,29 @@ class TagflowSliver extends StatelessWidget {
   final ValueChanged<CodeBlock>? onCopyCode;
 
   @override
-  Widget build(BuildContext context) {
-    final scope = ViewScope.of(
-      context,
-      registry: registry,
-      theme: theme,
+  Widget build(BuildContext context) => ViewScopeBuilder(
+    registry: registry,
+    theme: theme,
+    callbacks: ViewCallbacks(
       onLink: onLink,
       onTask: onTask,
       onImage: onImage,
       onCopyCode: onCopyCode,
-    );
+    ),
+    builder: _build,
+  );
+
+  Widget _build(BuildContext context, ViewScope scope) {
     final root = rootContext(context, scope);
     final blocks = document.blocks;
     Map<String, int>? positions;
     return SliverList.separated(
       itemCount: blocks.length,
-      itemBuilder: (_, index) => root.render(blocks[index]),
+      itemBuilder: (_, index) => SelectableBlocks(
+        key: ValueKey(blocks[index].id),
+        endsLine: true,
+        child: root.render(blocks[index]),
+      ),
       separatorBuilder: (_, index) => SizedBox(
         height: scope.theme.spaceBetween(blocks[index], blocks[index + 1]),
       ),

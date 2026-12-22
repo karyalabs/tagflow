@@ -14,8 +14,10 @@ import 'package:tagflow_kata/src/reader.dart';
 ///
 /// While focused, the up and down arrows move between blocks, left and
 /// right between a block's text and its targets, and Enter or Space
-/// activates the target. The active block gets an outline and scrolls into
-/// view, and each move is announced to screen readers. Disclosures follow
+/// activates the target. The active block and the target in it get an outline
+/// and scroll into view, and each move is announced to screen readers. While
+/// something inside the document has the focus itself, such as a text field
+/// in an embed, the keys go there. Disclosures follow
 /// the reader in both directions, so a tap on a summary also opens it for
 /// the cursor.
 ///
@@ -68,6 +70,7 @@ class TagflowReaderView extends StatefulWidget {
 class _TagflowReaderViewState extends State<TagflowReaderView> {
   StreamSubscription<Object?>? _transitions;
   final _active = ValueNotifier<String?>(null);
+  final _target = ValueNotifier<(String, int?)?>(null);
   late final _expanded = ValueNotifier(_reader.expanded);
   bool _focused = false;
 
@@ -93,6 +96,7 @@ class _TagflowReaderViewState extends State<TagflowReaderView> {
   void dispose() {
     unawaited(_transitions?.cancel());
     _active.dispose();
+    _target.dispose();
     _expanded.dispose();
     super.dispose();
   }
@@ -109,7 +113,13 @@ class _TagflowReaderViewState extends State<TagflowReaderView> {
   }
 
   void _sync() {
-    _active.value = _focused ? _reader.activeUnit?.id : null;
+    final unit = _focused ? _reader.activeUnit : null;
+    _active.value = unit?.id;
+    _target.value = switch (unit == null ? null : _reader.activeTarget) {
+      LinkTarget(:final blockId, :final position) => (blockId, position),
+      TaskTarget() || DisclosureTarget() || CopyTarget() => (unit!.id, null),
+      ReadTarget() || null => null,
+    };
     if (!setEquals(_expanded.value, _reader.expanded)) {
       _expanded.value = _reader.expanded;
     }
@@ -128,11 +138,26 @@ class _TagflowReaderViewState extends State<TagflowReaderView> {
   }
 
   void _act(TagflowAction? action) {
-    if (action != null) widget.onAction?.call(action);
+    final onAction = widget.onAction;
+    if (action == null) return;
+    if (onAction != null) return onAction(action);
+    // Copying needs no host, as on the button of a code block.
+    if (action case CopyText(:final text)) {
+      unawaited(Clipboard.setData(ClipboardData(text: text)));
+    }
   }
 
   KeyEventResult _onKey(FocusNode node, KeyEvent event) {
     if (event is! KeyDownEvent && event is! KeyRepeatEvent) {
+      return KeyEventResult.ignored;
+    }
+    // A button or field inside the document has its own use for these keys,
+    // and a chord such as Alt and Left belongs to the app or the browser.
+    final keys = HardwareKeyboard.instance;
+    if (!node.hasPrimaryFocus ||
+        keys.isAltPressed ||
+        keys.isControlPressed ||
+        keys.isMetaPressed) {
       return KeyEventResult.ignored;
     }
     final intent = switch (event.logicalKey) {
@@ -169,10 +194,11 @@ class _TagflowReaderViewState extends State<TagflowReaderView> {
     final summary = context.text(block.summary);
     return ValueListenableBuilder(
       valueListenable: _expanded,
-      builder: (_, expanded, child) => TagflowDisclosure(
+      builder: (buildContext, expanded, child) => TagflowDisclosure(
         summary: summary,
         expanded: expanded.contains(block.id),
-        color: context.theme.mutedStyle.color,
+        theme: context.theme,
+        highlighted: TagflowHighlight.controlOf(buildContext, block.id),
         onExpandedChanged: (open) {
           _reader.setExpanded(block.id, expanded: open);
           _act(ToggleDisclosure(blockId: block.id, expanded: open));
@@ -186,7 +212,7 @@ class _TagflowReaderViewState extends State<TagflowReaderView> {
   Widget _stop(TagflowBlockContext context, Block block, Widget child) => _Stop(
     id: block.id,
     active: _active,
-    color: context.theme.linkStyle.color ?? const Color(0xFF0969DA),
+    color: context.theme.focusColor,
     child: child,
   );
 
@@ -199,17 +225,25 @@ class _TagflowReaderViewState extends State<TagflowReaderView> {
       _focused = focused;
       _sync();
     },
-    child: TagflowView(
-      document: _reader.document,
-      registry: (widget.registry ?? const TagflowRegistry())
-          .override<DisclosureBlock>(_disclosure)
-          .decorate(_stop),
-      theme: widget.theme,
-      onLink: _openLink,
-      onTask: _toggleTask,
-      onImage: widget.onImage,
-      // Without a host to act, the button copies to the clipboard itself.
-      onCopyCode: widget.onAction == null ? null : _copyCode,
+    child: ValueListenableBuilder(
+      valueListenable: _target,
+      builder: (_, target, child) => TagflowHighlight(
+        blockId: target?.$1,
+        link: target?.$2,
+        child: child!,
+      ),
+      child: TagflowView(
+        document: _reader.document,
+        registry: (widget.registry ?? const TagflowRegistry())
+            .override<DisclosureBlock>(_disclosure)
+            .decorate(_stop),
+        theme: widget.theme,
+        onLink: _openLink,
+        onTask: _toggleTask,
+        onImage: widget.onImage,
+        // Without a host to act, the button copies to the clipboard itself.
+        onCopyCode: widget.onAction == null ? null : _copyCode,
+      ),
     ),
   );
 }

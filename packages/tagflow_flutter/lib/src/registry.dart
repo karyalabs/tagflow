@@ -120,7 +120,8 @@ class TagflowRegistry {
   /// ```
   ///
   /// The content policy that read the document has to allow such a link
-  /// scheme.
+  /// scheme. What [builder] returns for a span with a link stays a link: a
+  /// tap on it calls the view's `onLink`.
   TagflowRegistry overrideSpans(TagflowSpanBuilder builder) =>
       _copy(spans: [..._spans, builder]);
 

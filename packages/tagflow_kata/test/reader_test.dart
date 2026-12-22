@@ -3,6 +3,7 @@ import 'package:flutter/widgets.dart' hide TableCell;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:kata/kata.dart';
 import 'package:tagflow/tagflow.dart';
+import 'package:tagflow_flutter/tagflow_flutter.dart' show TagflowHighlight;
 import 'package:tagflow_kata/tagflow_kata.dart';
 
 TagflowDocument _document() {
@@ -93,6 +94,26 @@ void main() {
       expect(reader.activeTarget?.label, 'Collapse');
     });
 
+    test('should open the open disclosures of an update', () {
+      reader.update(
+        TagflowDocument(
+          blocks: [
+            ...reader.document.blocks,
+            DisclosureBlock(
+              id: 'new',
+              summary: [Span('New')],
+              initiallyExpanded: true,
+              children: [
+                ParagraphBlock(id: 'shown', spans: [Span('Shown')]),
+              ],
+            ),
+          ],
+        ),
+      );
+      expect(reader.expanded, {'new'});
+      expect(reader.units.last.label, 'Shown');
+    });
+
     test('should read an empty document without a cursor', () {
       final empty = DocumentReader(TagflowDocument(blocks: const []));
       addTearDown(empty.dispose);
@@ -175,5 +196,45 @@ void main() {
       ),
     );
     expect(reader.activeTarget?.label, 'Checkbox, not checked');
+  });
+
+  testWidgets('should mark the target and leave focused children their keys', (
+    tester,
+  ) async {
+    final reader = DocumentReader(
+      const MarkdownAdapter().parse(
+        '- [one](https://a.com/1) and [two](https://a.com/2)\n\n'
+        '```\ncode\n```',
+      ),
+    );
+    addTearDown(reader.dispose);
+    final actions = <TagflowAction>[];
+    await tester.pumpWidget(
+      WidgetsApp(
+        color: const Color(0xFFFFFFFF),
+        builder: (context, _) => TagflowReaderView(
+          reader: reader,
+          onAction: actions.add,
+          autofocus: true,
+        ),
+      ),
+    );
+    await tester.pump();
+    for (var i = 0; i < 2; i++) {
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+    }
+    await tester.pump();
+    final mark = tester.widget<TagflowHighlight>(find.byType(TagflowHighlight));
+    expect(reader.document.find(mark.blockId!), isA<ParagraphBlock>());
+    expect(mark.link, 1);
+
+    // The two links, then the copy button.
+    for (var i = 0; i < 3; i++) {
+      await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+      await tester.pump();
+    }
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    expect(actions.single, isA<CopyText>());
+    await tester.pump(const Duration(seconds: 3));
   });
 }

@@ -1,6 +1,9 @@
 import 'package:flutter/widgets.dart';
 import 'package:tagflow/tagflow.dart' show ImageBlock;
 import 'package:tagflow_flutter/src/block_context.dart';
+import 'package:tagflow_flutter/src/control.dart';
+import 'package:tagflow_flutter/src/highlight.dart';
+import 'package:tagflow_flutter/src/text_style.dart';
 import 'package:tagflow_flutter/src/theme.dart';
 
 /// The built-in image: scaled down to fit the available width, rounded, and
@@ -14,7 +17,7 @@ Widget buildImage(TagflowBlockContext context, ImageBlock image) {
   final ratio = width != null && height != null ? width / height : null;
 
   Widget picture = Image(
-    image: context.imageFor(image.url),
+    image: context.imageFor(image),
     width: ratio == null ? width : null,
     height: ratio == null ? height : null,
     fit: BoxFit.contain,
@@ -26,31 +29,52 @@ Widget buildImage(TagflowBlockContext context, ImageBlock image) {
     errorBuilder: (_, _, _) =>
         _Placeholder(image: image, theme: context.theme, fill: ratio != null),
   );
-  if (ratio != null) picture = AspectRatio(aspectRatio: ratio, child: picture);
+  if (ratio != null) {
+    // The width is what a table column or a chat bubble measures; the page
+    // may still make it narrower.
+    picture = SizedBox(
+      width: width,
+      child: AspectRatio(aspectRatio: ratio, child: picture),
+    );
+  }
   picture = ClipRRect(borderRadius: _radius, child: picture);
 
+  final (link, onLink) = (image.link, context.onLink);
+  final isLink = link != null && onLink != null;
   final onImage = context.onImage;
-  final onTap = onImage == null ? null : () => onImage(image);
+  final onTap = isLink
+      ? () => onLink(link)
+      : onImage == null
+      ? null
+      : () => onImage(image);
   if (onTap != null) {
-    picture = GestureDetector(
-      onTap: onTap,
-      excludeFromSemantics: true,
-      child: MouseRegion(cursor: SystemMouseCursors.click, child: picture),
+    final button = picture;
+    picture = Builder(
+      builder: (buildContext) => Control(
+        onTap: onTap,
+        color: context.theme.focusColor,
+        highlighted: TagflowHighlight.controlOf(buildContext, image.id),
+        child: button,
+      ),
     );
   }
   // The label sits outside the image so it holds while the placeholder
   // shows. An empty alt marks the image decorative and hides it, tap
-  // included: it carries nothing a screen reader needs.
+  // included: it carries nothing a screen reader needs. A link has to say
+  // where it goes.
+  final label = alt.isEmpty && isLink ? '$link' : alt;
   return Align(
     alignment: AlignmentDirectional.centerStart,
+    heightFactor: 1,
     child: ConstrainedBox(
       constraints: BoxConstraints(maxWidth: width ?? double.infinity),
-      child: alt.isEmpty
+      child: label.isEmpty
           ? ExcludeSemantics(child: picture)
           : Semantics(
               container: true,
               image: true,
-              label: alt,
+              link: isLink,
+              label: label,
               onTap: onTap,
               child: picture,
             ),
@@ -80,7 +104,6 @@ class _Placeholder extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final muted = theme.mutedStyle;
-    final scaler = MediaQuery.textScalerOf(context);
     final alt = image.alt.isEmpty
         ? null
         : ExcludeSemantics(
@@ -88,9 +111,7 @@ class _Placeholder extends StatelessWidget {
               image.alt,
               textAlign: TextAlign.center,
               textScaler: TextScaler.noScaling,
-              style: muted.copyWith(
-                fontSize: scaler.scale(muted.fontSize ?? 12),
-              ),
+              style: resolveStyle(context, muted),
             ),
           );
     final box = DecoratedBox(

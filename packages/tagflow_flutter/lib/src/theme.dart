@@ -112,20 +112,23 @@ class TagflowTheme {
   }
 
   /// The theme for views below [context]: the one of the nearest
-  /// `TagflowScope`, or one made from the ambient [DefaultTextStyle] in
-  /// the platform's brightness.
+  /// `TagflowScope`, or one made from the ambient [DefaultTextStyle].
+  ///
+  /// The color of that style says whether the page is light or dark, so a
+  /// view fits an app that sets its own brightness. Where it has none, the
+  /// platform's brightness decides.
   factory TagflowTheme.of(BuildContext context) {
     final theme = TagflowSettings.of(context).theme;
     if (theme != null) return theme;
-    // The palette sets the color, so text stays legible on the page of an
-    // app that follows the platform's brightness.
     final ambient = DefaultTextStyle.of(context).style;
-    final dark =
-        MediaQuery.maybePlatformBrightnessOf(context) == Brightness.dark;
-    final palette = dark ? TagflowPalette.dark : TagflowPalette.light;
+    final isDark = switch (ambient.color) {
+      final color? => color.computeLuminance() > 0.4,
+      null => MediaQuery.maybePlatformBrightnessOf(context) == Brightness.dark,
+    };
+    final palette = isDark ? TagflowPalette.dark : TagflowPalette.light;
     return TagflowTheme.from(
-      palette: palette,
-      body: ambient.copyWith(color: palette.ink),
+      palette: palette.copyWith(ink: ambient.color),
+      body: ambient,
     );
   }
 
@@ -136,6 +139,9 @@ class TagflowTheme {
   final List<TextStyle> headingStyles;
 
   /// The style merged onto spans with the code mark.
+  ///
+  /// Its font size is the one it has in a paragraph. In larger or smaller
+  /// text, such as a heading, code grows or shrinks along.
   final TextStyle inlineCodeStyle;
 
   /// The style of code block text.
@@ -186,6 +192,10 @@ class TagflowTheme {
   /// The vertical space between [above] and the sibling [below] it.
   double spaceBetween(Block above, Block below) =>
       below is HeadingBlock ? headingSpacing : blockSpacing;
+
+  /// The color that outlines what the keyboard is on.
+  Color get focusColor =>
+      linkStyle.color ?? paragraphStyle.color ?? const Color(0xFF0969DA);
 
   /// A copy with the given tokens replaced.
   TagflowTheme copyWith({

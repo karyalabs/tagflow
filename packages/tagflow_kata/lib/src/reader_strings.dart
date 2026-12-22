@@ -15,8 +15,13 @@ class ReaderStrings {
   String heading(int level, String text) => 'Heading level $level, $text';
 
   /// List item [position], counted from 1, of [count], reading [text].
-  String listItem(int position, int count, String text) =>
-      'Item $position of $count, $text';
+  ///
+  /// In a numbered list, [number] is the number on screen, which differs from
+  /// the position in a list that does not start at 1.
+  String listItem(int position, int count, String text, {int? number}) =>
+      number == null || number == position
+      ? 'Item $position of $count, $text'
+      : 'Number $number, item $position of $count, $text';
 
   /// The checkbox of a task item.
   String task({required bool checked}) =>

@@ -1,6 +1,8 @@
 import 'package:flutter/widgets.dart';
 import 'package:tagflow/tagflow.dart' show TagflowDocument;
 import 'package:tagflow_flutter/src/block_context.dart';
+import 'package:tagflow_flutter/src/selection.dart';
+import 'package:tagflow_flutter/src/view_scope.dart';
 
 /// How the top-level blocks of a view enter.
 enum BlockEntrance {
@@ -39,12 +41,13 @@ Widget buildDocument(
       space: scope.theme.spaceBetween,
     ),
   };
+  final joined = SelectableBlocks(child: content);
   return selectable
       ? SelectableRegion(
           selectionControls: emptyTextSelectionControls,
-          child: content,
+          child: joined,
         )
-      : content;
+      : joined;
 }
 
 /// Fades [child] in when it is first built with [animate], unless the

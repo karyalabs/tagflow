@@ -4,8 +4,10 @@ import 'package:flutter/semantics.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:tagflow/code.dart' show CodeToken, Highlighter;
+import 'package:tagflow_flutter/src/control.dart';
 import 'package:tagflow_flutter/src/scope.dart';
 import 'package:tagflow_flutter/src/strings.dart';
+import 'package:tagflow_flutter/src/text_style.dart';
 import 'package:tagflow_flutter/src/theme.dart';
 
 /// A block of code with a header that names its [language] and a copy
@@ -35,6 +37,7 @@ class TagflowCodeBlock extends StatefulWidget {
     this.highlighter,
     this.theme,
     this.onCopy,
+    this.highlightCopy = false,
     super.key,
   });
 
@@ -55,6 +58,10 @@ class TagflowCodeBlock extends StatefulWidget {
   /// Called when the reader activates the copy button, in place of
   /// copying [code] to the clipboard. Null to copy to the clipboard.
   final VoidCallback? onCopy;
+
+  /// Whether the copy button shows its focus outline without the focus, for
+  /// a cursor that is on it. See `TagflowHighlight`.
+  final bool highlightCopy;
 
   @override
   State<TagflowCodeBlock> createState() => _CodeBlockState();
@@ -106,21 +113,18 @@ class _CodeBlockState extends State<TagflowCodeBlock> {
   @override
   Widget build(BuildContext context) {
     final theme = widget.theme ?? TagflowTheme.of(context);
-    final scaler = MediaQuery.textScalerOf(context);
-    TextStyle scaled(TextStyle style) => style.fontSize == null
-        ? style
-        : style.copyWith(fontSize: scaler.scale(style.fontSize!));
+    TextStyle resolve(TextStyle style) => resolveStyle(context, style);
     final base = theme.codeBlockStyle;
     final codeTheme = theme.codeTheme;
     final code = Text.rich(
       TextSpan(
-        style: scaled(base.copyWith(fontSize: base.fontSize ?? 14)),
+        style: resolve(base.copyWith(fontSize: base.fontSize ?? 14)),
         children: [
           for (final token in _highlighted)
             TextSpan(
               text: token.text,
               style: switch (codeTheme.styleOf(token.kind)) {
-                final style? => scaled(style),
+                final style? => resolve(style),
                 null => null,
               },
             ),
@@ -129,7 +133,7 @@ class _CodeBlockState extends State<TagflowCodeBlock> {
       softWrap: false,
       textScaler: TextScaler.noScaling,
     );
-    final muted = scaled(theme.mutedStyle);
+    final muted = resolve(theme.mutedStyle);
     final label = widget.language?.trim().split(RegExp(r'\s')).first ?? '';
     return DecoratedBox(
       decoration: BoxDecoration(
@@ -157,15 +161,21 @@ class _CodeBlockState extends State<TagflowCodeBlock> {
                     onCopy: _copy,
                     strings: TagflowSettings.of(context).strings,
                     style: muted,
+                    outline: theme.focusColor,
+                    highlighted: widget.highlightCopy,
                   ),
                 ],
               ),
             ),
           ),
-          SingleChildScrollView(
-            scrollDirection: Axis.horizontal,
-            padding: const EdgeInsets.fromLTRB(12, 4, 12, 12),
-            child: code,
+          // Code reads from the left in every language.
+          Directionality(
+            textDirection: TextDirection.ltr,
+            child: SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              padding: const EdgeInsets.fromLTRB(12, 4, 12, 12),
+              child: code,
+            ),
           ),
         ],
       ),
@@ -180,11 +190,15 @@ class _CopyButton extends StatefulWidget {
     required this.onCopy,
     required this.strings,
     required this.style,
+    required this.outline,
+    required this.highlighted,
   });
 
   final Future<void> Function() onCopy;
   final TagflowStrings strings;
   final TextStyle style;
+  final Color outline;
+  final bool highlighted;
 
   @override
   State<_CopyButton> createState() => _CopyButtonState();
@@ -195,7 +209,6 @@ class _CopyButtonState extends State<_CopyButton> {
 
   Timer? _reset;
   var _copied = false;
-  var _highlighted = false;
 
   @override
   void dispose() {
@@ -222,42 +235,24 @@ class _CopyButtonState extends State<_CopyButton> {
   }
 
   @override
-  Widget build(BuildContext context) {
-    final color = widget.style.color ?? const Color(0xFF59636E);
-    return Semantics(
-      container: true,
-      button: true,
-      label: widget.strings.copyCode,
+  Widget build(BuildContext context) => Semantics(
+    container: true,
+    button: true,
+    label: widget.strings.copyCode,
+    onTap: _activate,
+    excludeSemantics: true,
+    child: Control(
       onTap: _activate,
-      excludeSemantics: true,
-      child: FocusableActionDetector(
-        mouseCursor: SystemMouseCursors.click,
-        actions: {
-          ActivateIntent: CallbackAction<ActivateIntent>(
-            onInvoke: (_) => _activate(),
-          ),
-        },
-        onShowFocusHighlight: (value) => setState(() => _highlighted = value),
-        onShowHoverHighlight: (value) => setState(() => _highlighted = value),
-        child: GestureDetector(
-          behavior: HitTestBehavior.opaque,
-          onTap: _activate,
-          child: DecoratedBox(
-            decoration: BoxDecoration(
-              color: _highlighted ? color.withValues(alpha: 0.12) : null,
-              borderRadius: BorderRadius.circular(4),
-            ),
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-              child: Text(
-                _copied ? widget.strings.copied : widget.strings.copy,
-                style: widget.style,
-                textScaler: TextScaler.noScaling,
-              ),
-            ),
-          ),
+      color: widget.outline,
+      highlighted: widget.highlighted,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+        child: Text(
+          _copied ? widget.strings.copied : widget.strings.copy,
+          style: widget.style,
+          textScaler: TextScaler.noScaling,
         ),
       ),
-    );
-  }
+    ),
+  );
 }

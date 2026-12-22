@@ -1,11 +1,11 @@
 import 'package:flutter/widgets.dart';
 import 'package:tagflow/tagflow.dart'
     show CodeBlock, ImageBlock, ListItem, TagflowDocument;
-import 'package:tagflow_flutter/src/block_context.dart';
 import 'package:tagflow_flutter/src/body.dart';
 import 'package:tagflow_flutter/src/registry.dart';
 import 'package:tagflow_flutter/src/sliver.dart';
 import 'package:tagflow_flutter/src/theme.dart';
+import 'package:tagflow_flutter/src/view_scope.dart';
 
 /// Renders a [TagflowDocument] as native Flutter widgets.
 ///
@@ -53,8 +53,8 @@ class TagflowView extends StatelessWidget {
   final ValueChanged<ListItem>? onTask;
 
   /// Called with an image the reader taps, for example to open it full
-  /// screen. Images with alt text get a screen reader tap action too.
-  /// Images are not interactive when this is null.
+  /// screen. An image with a link goes to [onLink] instead, when that is
+  /// set. Images are not interactive when this is null.
   final ValueChanged<ImageBlock>? onImage;
 
   /// Whether the reader can select and copy text across blocks.
@@ -71,18 +71,20 @@ class TagflowView extends StatelessWidget {
   final ValueChanged<CodeBlock>? onCopyCode;
 
   @override
-  Widget build(BuildContext context) => buildDocument(
-    context,
-    document: document,
-    selectable: selectable,
-    scope: ViewScope.of(
-      context,
-      registry: registry,
-      theme: theme,
+  Widget build(BuildContext context) => ViewScopeBuilder(
+    registry: registry,
+    theme: theme,
+    callbacks: ViewCallbacks(
       onLink: onLink,
       onTask: onTask,
       onImage: onImage,
       onCopyCode: onCopyCode,
+    ),
+    builder: (context, scope) => buildDocument(
+      context,
+      document: document,
+      scope: scope,
+      selectable: selectable,
     ),
   );
 }

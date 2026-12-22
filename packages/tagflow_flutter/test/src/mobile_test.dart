@@ -84,9 +84,9 @@ void main() {
       await tester.pumpWidget(
         _phone(
           TagflowScope(
-            imageResolver: (url) {
-              resolved.add(url);
-              return NetworkImage(url.toString());
+            imageResolver: (image) {
+              resolved.add(image.url);
+              return NetworkImage('${image.url}');
             },
             child: TagflowView(
               document: TagflowDocument(blocks: [image]),
@@ -102,7 +102,13 @@ void main() {
       expect(resolved, [image.url]);
       expect(
         tester.getSemantics(find.bySemanticsLabel('A cat')),
-        matchesSemantics(label: 'A cat', isImage: true, hasTapAction: true),
+        matchesSemantics(
+          label: 'A cat',
+          isImage: true,
+          isFocusable: true,
+          hasTapAction: true,
+          hasFocusAction: true,
+        ),
       );
       handle.dispose();
     });

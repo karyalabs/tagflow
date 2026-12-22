@@ -1,5 +1,6 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart';
+import 'package:tagflow_flutter/tagflow_flutter.dart' show TagflowSelectable;
 import 'package:tagflow_math/src/ast/nodes.dart';
 import 'package:tagflow_math/src/layout/box.dart';
 import 'package:tagflow_math/src/layout/typesetter.dart';
@@ -17,6 +18,8 @@ import 'package:tagflow_math/src/speech/speech.dart';
 /// Source that cannot be read never throws; it is shown as it was written.
 /// Screen readers get a spoken form of the formula unless there is a
 /// [semanticsLabel].
+///
+/// Selected with the text around it, it copies as its LaTeX source.
 ///
 /// The widget reports its baseline, so it lines up with text. For math in a
 /// sentence, [span] also lets long formulas wrap.
@@ -79,16 +82,20 @@ class TagflowMath extends StatefulWidget {
           WidgetSpan(
             alignment: PlaceholderAlignment.baseline,
             baseline: TextBaseline.alphabetic,
-            child: _Formula(
-              piece.box,
-              style: style,
-              textScaler: textScaler,
-              isLabelSpoken: semanticsLabel == null,
-              label: semanticsLabel == null
-                  ? describeMath(piece.source)
-                  : index == 0
-                  ? semanticsLabel
-                  : null,
+            // Copied as its source, by the first piece for all of them.
+            child: TagflowSelectable(
+              text: index == 0 ? '\$$tex\$' : '',
+              child: _Formula(
+                piece.box,
+                style: style,
+                textScaler: textScaler,
+                isLabelSpoken: semanticsLabel == null,
+                label: semanticsLabel == null
+                    ? describeMath(piece.source)
+                    : index == 0
+                    ? semanticsLabel
+                    : null,
+              ),
             ),
           ),
         if (isIsolated) const TextSpan(text: Unicode.PDI),
@@ -137,7 +144,9 @@ class _TagflowMathState extends State<TagflowMath> {
       isLabelSpoken: widget.semanticsLabel == null,
       label: widget.semanticsLabel ?? _spoken,
     );
-    if (!widget.display) return formula;
+    if (!widget.display) {
+      return TagflowSelectable(text: '\$${widget.tex}\$', child: formula);
+    }
     return Align(
       alignment: widget.alignment,
       heightFactor: 1,
@@ -146,7 +155,10 @@ class _TagflowMathState extends State<TagflowMath> {
         textDirection: TextDirection.ltr,
         child: SingleChildScrollView(
           scrollDirection: Axis.horizontal,
-          child: formula,
+          child: TagflowSelectable(
+            text: '\$\$${widget.tex}\$\$',
+            child: formula,
+          ),
         ),
       ),
     );

@@ -15,8 +15,18 @@ import 'package:tagflow/tagflow.dart' show CalloutTone;
 ///
 ///   @override
 ///   String get copy => l10n.copy;
+///
+///   @override
+///   bool operator ==(Object other) =>
+///       other is AppTagflowStrings && other.l10n == l10n;
+///
+///   @override
+///   int get hashCode => l10n.hashCode;
 /// }
 /// ```
+///
+/// Two equal objects say the same words, so documents are not rendered again
+/// for a new one. Without the `==` above, they are.
 @immutable
 class TagflowStrings {
   /// Creates the English strings.
@@ -36,7 +46,13 @@ class TagflowStrings {
 
   /// The screen reader label of a list item's marker: item [position],
   /// counted from 1, of [count].
-  String listItem(int position, int count) => 'Item $position of $count';
+  ///
+  /// In a numbered list, [number] is the number on screen, which differs from
+  /// the position in a list that does not start at 1.
+  String listItem(int position, int count, {int? number}) =>
+      number == null || number == position
+      ? 'Item $position of $count'
+      : 'Number $number, item $position of $count';
 
   /// The screen reader label of display math that shows as [tex] source,
   /// because no math renderer is registered.

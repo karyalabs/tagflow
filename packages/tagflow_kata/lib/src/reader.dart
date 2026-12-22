@@ -25,14 +25,24 @@ final class ReadTarget extends TagflowTarget {
   const ReadTarget({required super.label}) : super(id: 'read');
 }
 
-/// A link inside a unit's text.
+/// A link inside a unit's text, or the link of an image.
 final class LinkTarget extends TagflowTarget {
   /// Creates a stop for the [index]th link of a unit, pointing at [url].
   const LinkTarget({
     required int index,
     required this.url,
+    required this.blockId,
+    required this.position,
     required super.label,
   }) : super(id: 'link.$index');
+
+  /// The block whose text holds the link. It can be inside the unit, as a
+  /// paragraph is inside its list item.
+  final String blockId;
+
+  /// The position of the link among the links in the text of [blockId],
+  /// counted from 0, or null when that block is an image.
+  final int? position;
 
   /// Where the link goes.
   final Uri url;
@@ -210,10 +220,19 @@ final class DocumentReader {
   }
 
   /// Replaces the document, keeping the cursor on the same block when it
-  /// survives, or on its nearest surviving neighbor.
+  /// survives, or on its nearest surviving neighbor. Disclosures stay as the
+  /// reader left them; new ones start as the document says.
   void update(TagflowDocument document) {
+    final previous = _document;
     _document = document;
     _expanded.removeWhere((id) => document.find(id) is! DisclosureBlock);
+    for (final block in document.allBlocks) {
+      if (block is DisclosureBlock &&
+          block.initiallyExpanded &&
+          previous.find(block.id) is! DisclosureBlock) {
+        _expanded.add(block.id);
+      }
+    }
     _refresh();
   }
 
@@ -289,7 +308,7 @@ ChoiceGroup _group(ReadingUnit unit) => ChoiceGroup(
 
 /// The reading units of [document], in reading order.
 ///
-/// Text blocks, list items, code, display math, images with alt text,
+/// Text blocks, list items, code, display math, images with alt text or a link,
 /// tables, callout titles and disclosure summaries are units. Quotes,
 /// callouts and lists are read through to their children. Dividers,
 /// decorative images and embeds are skipped. Children of a disclosure count
@@ -309,28 +328,34 @@ List<ReadingUnit> readingUnits(
         span.text,
   ].join();
 
-  // One target per run of adjacent spans that share a link.
-  List<LinkTarget> links(List<Span> spans) {
+  // One target per run of adjacent spans that share a link, in the text of
+  // each of the blocks.
+  List<LinkTarget> links(Iterable<(String blockId, List<Span> spans)> texts) {
     final targets = <LinkTarget>[];
-    var run = <Span>[];
-    void flush() {
-      if (run.firstOrNull?.link case final url?) {
-        targets.add(
-          LinkTarget(
-            index: targets.length,
-            url: url,
-            label: strings.link(say(run)),
-          ),
-        );
+    for (final (blockId, spans) in texts) {
+      var run = <Span>[];
+      var position = 0;
+      void flush() {
+        if (run.firstOrNull?.link case final url?) {
+          targets.add(
+            LinkTarget(
+              index: targets.length,
+              url: url,
+              blockId: blockId,
+              position: position++,
+              label: strings.link(say(run)),
+            ),
+          );
+        }
+        run = [];
       }
-      run = [];
-    }
 
-    for (final span in spans) {
-      if (span.link != run.firstOrNull?.link) flush();
-      run.add(span);
+      for (final span in spans) {
+        if (span.link != run.firstOrNull?.link) flush();
+        run.add(span);
+      }
+      flush();
     }
-    flush();
     return targets;
   }
 
@@ -339,7 +364,7 @@ List<ReadingUnit> readingUnits(
         id: id,
         targets: [
           ReadTarget(label: label),
-          ...links(spans),
+          ...links([(id, spans)]),
         ],
       );
 
@@ -350,7 +375,7 @@ List<ReadingUnit> readingUnits(
           units.add(textUnit(id, say(spans), spans));
         case HeadingBlock(:final id, :final level, :final spans):
           units.add(textUnit(id, strings.heading(level, say(spans)), spans));
-        case ListBlock(:final items):
+        case ListBlock(:final items, :final ordered, :final start):
           for (final (index, item) in items.indexed) {
             final lead = item.children
                 .takeWhile((child) => child is ParagraphBlock)
@@ -366,11 +391,12 @@ List<ReadingUnit> readingUnits(
                       index + 1,
                       items.length,
                       say(spans),
+                      number: ordered ? start + index : null,
                     ),
                   ),
                   if (item.checked case final checked?)
                     TaskTarget(item, label: strings.task(checked: checked)),
-                  ...links(spans),
+                  ...links([for (final p in lead) (p.id, p.spans)]),
                 ],
               ),
             );
@@ -394,7 +420,7 @@ List<ReadingUnit> readingUnits(
                   expanded: open,
                   label: strings.disclosure(expanded: open),
                 ),
-                ...links(summary),
+                ...links([(id, summary)]),
               ],
             ),
           );
@@ -420,11 +446,23 @@ List<ReadingUnit> readingUnits(
               ],
             ),
           );
-        case ImageBlock(:final id, :final alt) when alt.isNotEmpty:
+        case ImageBlock(:final id, :final alt, :final link)
+            when alt.isNotEmpty || link != null:
+          final name = alt.isEmpty ? '$link' : alt;
           units.add(
             ReadingUnit(
               id: id,
-              targets: [ReadTarget(label: strings.image(alt))],
+              targets: [
+                ReadTarget(label: strings.image(name)),
+                if (link != null)
+                  LinkTarget(
+                    index: 0,
+                    url: link,
+                    blockId: id,
+                    position: null,
+                    label: strings.link(name),
+                  ),
+              ],
             ),
           );
         case TableBlock(:final id, :final rows, :final columns):
@@ -435,7 +473,7 @@ List<ReadingUnit> readingUnits(
                 ReadTarget(label: strings.table(rows.length, columns.length)),
                 ...links([
                   for (final child in block.children)
-                    if (child is ParagraphBlock) ...child.spans,
+                    if (child is ParagraphBlock) (child.id, child.spans),
                 ]),
               ],
             ),

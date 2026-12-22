@@ -5,8 +5,12 @@ import 'package:flutter/widgets.dart' hide TableCell;
 import 'package:tagflow/tagflow.dart';
 import 'package:tagflow_flutter/src/block_context.dart';
 import 'package:tagflow_flutter/src/code_block.dart';
+import 'package:tagflow_flutter/src/control.dart';
+import 'package:tagflow_flutter/src/highlight.dart';
 import 'package:tagflow_flutter/src/image.dart';
+import 'package:tagflow_flutter/src/selection.dart';
 import 'package:tagflow_flutter/src/table.dart';
+import 'package:tagflow_flutter/src/text_style.dart';
 import 'package:tagflow_flutter/src/theme.dart';
 
 /// Builds the built-in widget for [block].
@@ -18,6 +22,8 @@ Widget buildBuiltIn(TagflowBlockContext context, Block block) {
   return switch (block) {
     ParagraphBlock(:final spans) => context.text(spans),
     HeadingBlock(:final level, :final spans) => Semantics(
+      // Its own node, or a card around it would read as one long heading.
+      container: true,
       header: true,
       headingLevel: level,
       child: context.text(spans, style: theme.headingStyle(level)),
@@ -37,11 +43,14 @@ Widget buildBuiltIn(TagflowBlockContext context, Block block) {
       :final children,
       :final initiallyExpanded,
     ) =>
-      TagflowDisclosure(
-        summary: context.text(summary),
-        initiallyExpanded: initiallyExpanded,
-        color: theme.mutedStyle.color,
-        child: context.renderAll(children),
+      Builder(
+        builder: (buildContext) => TagflowDisclosure(
+          summary: context.text(summary),
+          initiallyExpanded: initiallyExpanded,
+          theme: theme,
+          highlighted: TagflowHighlight.controlOf(buildContext, block.id),
+          child: context.renderAll(children),
+        ),
       ),
     CodeBlock() => _code(context, block),
     MathBlock() => _math(context, block),
@@ -64,10 +73,7 @@ Widget defaultFallback(TagflowBlockContext context, Block block) {
   if (block is EmbedBlock && block.type == EmbedBlock.unsupported) {
     return Text(
       context.strings.unsupported,
-      style: context.theme.mutedStyle.copyWith(
-        fontSize: MediaQuery.textScalerOf(context.buildContext)
-            .scale(context.theme.mutedStyle.fontSize ?? 12),
-      ),
+      style: resolveStyle(context.buildContext, context.theme.mutedStyle),
       textScaler: TextScaler.noScaling,
     );
   }
@@ -87,37 +93,47 @@ Widget _list(TagflowBlockContext context, ListBlock list) => Semantics(
 Widget _listItem(TagflowBlockContext context, ListItem item) {
   final theme = context.theme;
   final list = context.parent;
-  final items = list is ListBlock ? list.items : [item];
-  final index = items.indexWhere((other) => other.id == item.id);
-  final position = index < 0 ? 0 : index;
-  final ordered = list is ListBlock && list.ordered;
-  final start = list is ListBlock ? list.start : 1;
-  final checked = item.checked;
-
-  final style = theme.paragraphStyle;
-  final marker = checked == null
-      ? Text.rich(
-          context.spans([Span(ordered ? '${start + position}.' : '•')]),
-          softWrap: false,
-          textScaler: TextScaler.noScaling,
-        )
-      : _Checkbox(
-          checked: checked,
-          color: theme.linkStyle.color ?? style.color ?? theme.dividerColor,
-          size: MediaQuery.textScalerOf(context.buildContext)
-              .scale(style.fontSize ?? 16),
-          lineHeight: style.height ?? 1.2,
-        );
-
+  final position = context.position;
+  final (count, number) = switch (list) {
+    ListBlock(ordered: true, :final start, :final items) => (
+      items.length,
+      start + position,
+    ),
+    ListBlock(:final items) => (items.length, null),
+    _ => (1, null),
+  };
+  final label = context.strings.listItem(position + 1, count, number: number);
+  final lead = [
+    for (final child in item.children.takeWhile((it) => it is ParagraphBlock))
+      ...(child as ParagraphBlock).spans,
+  ];
   final onTask = context.onTask;
-  final toggle = checked == null || onTask == null ? null : () => onTask(item);
-  final semantic = Semantics(
-    label: context.strings.listItem(position + 1, items.length),
-    checked: checked,
-    onTap: toggle,
-    excludeSemantics: true,
-    child: marker,
-  );
+  final toggle = item.checked == null || onTask == null
+      ? null
+      : () => onTask(item);
+  final marker = switch (item.checked) {
+    null => Semantics(
+      label: label,
+      excludeSemantics: true,
+      child: Text.rich(
+        // The space is for the clipboard.
+        context.spans([Span(number == null ? '• ' : '$number. ')]),
+        softWrap: false,
+        textScaler: TextScaler.noScaling,
+      ),
+    ),
+    final checked => _checkbox(
+      context,
+      item,
+      checked: checked,
+      onTap: toggle,
+      // A link in the text keeps it apart from the checkbox, which would
+      // then have no name.
+      label: lead.any((span) => span.link != null) && context.onLink != null
+          ? '$label, ${plainText(lead)}'
+          : label,
+    ),
+  };
   final row = Row(
     crossAxisAlignment: CrossAxisAlignment.start,
     children: [
@@ -126,7 +142,7 @@ Widget _listItem(TagflowBlockContext context, ListItem item) {
         constraints: BoxConstraints(minWidth: theme.listIndent),
         child: Padding(
           padding: const EdgeInsetsDirectional.only(end: 6),
-          child: semantic,
+          child: marker,
         ),
       ),
       Expanded(
@@ -154,6 +170,69 @@ Widget _listItem(TagflowBlockContext context, ListItem item) {
             excludeFromSemantics: true,
             child: MouseRegion(cursor: SystemMouseCursors.click, child: row),
           ),
+  );
+}
+
+Widget _checkbox(
+  TagflowBlockContext context,
+  ListItem item, {
+  required bool checked,
+  required String label,
+  required VoidCallback? onTap,
+}) {
+  final theme = context.theme;
+  final style = resolveStyle(context.buildContext, theme.paragraphStyle);
+  final color = theme.focusColor;
+  final size = style.fontSize ?? 16;
+  final box = Container(
+    width: size,
+    height: size,
+    decoration: BoxDecoration(
+      color: checked ? color : null,
+      border: Border.all(color: color, width: 2),
+      borderRadius: BorderRadius.circular(3),
+    ),
+    child: checked
+        // Dark on the light accent of a dark theme.
+        ? CustomPaint(
+            painter: _CheckPainter(
+              color.computeLuminance() > 0.4
+                  ? const Color(0xFF000000)
+                  : const Color(0xFFFFFFFF),
+            ),
+          )
+        : null,
+  );
+  return Semantics(
+    label: label,
+    checked: checked,
+    onTap: onTap,
+    excludeSemantics: true,
+    child: Padding(
+      // Centers the box on the first line of text.
+      padding: EdgeInsets.only(
+        top: math.max(0, size * ((style.height ?? 1.2) - 1) / 2),
+      ),
+      child: Align(
+        alignment: AlignmentDirectional.topStart,
+        child: TagflowSelectable(
+          text: checked ? '[x] ' : '[ ] ',
+          child: onTap == null
+              ? box
+              : Builder(
+                  builder: (buildContext) => Control(
+                    onTap: onTap,
+                    color: color,
+                    highlighted: TagflowHighlight.controlOf(
+                      buildContext,
+                      item.id,
+                    ),
+                    child: box,
+                  ),
+                ),
+        ),
+      ),
+    ),
   );
 }
 
@@ -187,12 +266,15 @@ Widget _callout(TagflowBlockContext context, CalloutBlock callout) {
 
 Widget _code(TagflowBlockContext context, CodeBlock code) {
   final onCopyCode = context.onCopyCode;
-  return TagflowCodeBlock(
-    code: code.text,
-    language: code.language,
-    highlighter: context.highlighter,
-    theme: context.theme,
-    onCopy: onCopyCode == null ? null : () => onCopyCode(code),
+  return Builder(
+    builder: (buildContext) => TagflowCodeBlock(
+      code: code.text,
+      language: code.language,
+      highlighter: context.highlighter,
+      theme: context.theme,
+      onCopy: onCopyCode == null ? null : () => onCopyCode(code),
+      highlightCopy: TagflowHighlight.controlOf(buildContext, code.id),
+    ),
   );
 }
 
@@ -204,57 +286,17 @@ Widget _math(TagflowBlockContext context, MathBlock math) => Semantics(
   excludeSemantics: true,
   child: Center(
     heightFactor: 1,
-    child: SingleChildScrollView(
-      scrollDirection: Axis.horizontal,
-      child: context.text([
-        Span(math.tex),
-      ], style: context.theme.codeBlockStyle),
+    child: Directionality(
+      textDirection: TextDirection.ltr,
+      child: SingleChildScrollView(
+        scrollDirection: Axis.horizontal,
+        child: context.text([
+          Span(math.tex),
+        ], style: context.theme.codeBlockStyle),
+      ),
     ),
   ),
 );
-
-class _Checkbox extends StatelessWidget {
-  const _Checkbox({
-    required this.checked,
-    required this.color,
-    required this.size,
-    required this.lineHeight,
-  });
-
-  final bool checked;
-  final Color color;
-  final double size;
-
-  /// The height of the first line of text, as a multiple of [size].
-  final double lineHeight;
-
-  @override
-  Widget build(BuildContext context) => Padding(
-    padding: EdgeInsets.only(top: math.max(0, size * (lineHeight - 1) / 2)),
-    child: Align(
-      alignment: AlignmentDirectional.topStart,
-      child: Container(
-        width: size,
-        height: size,
-        decoration: BoxDecoration(
-          color: checked ? color : null,
-          border: Border.all(color: color, width: 2),
-          borderRadius: BorderRadius.circular(3),
-        ),
-        child: checked
-            // Dark on the light accent of a dark theme.
-            ? CustomPaint(
-                painter: _CheckPainter(
-                  color.computeLuminance() > 0.4
-                      ? const Color(0xFF000000)
-                      : const Color(0xFFFFFFFF),
-                ),
-              )
-            : null,
-      ),
-    ),
-  );
-}
 
 // Drawn rather than taken from a font, so it never depends on which glyphs
 // the app's font has.
@@ -324,7 +366,8 @@ class TagflowDisclosure extends StatefulWidget {
     this.initiallyExpanded = false,
     this.expanded,
     this.onExpandedChanged,
-    this.color,
+    this.theme,
+    this.highlighted = false,
     super.key,
   });
 
@@ -343,9 +386,12 @@ class TagflowDisclosure extends StatefulWidget {
   /// Called with the new open state when the reader toggles it.
   final ValueChanged<bool>? onExpandedChanged;
 
-  /// The color of the chevron. Defaults to the muted color of
-  /// [TagflowTheme.of].
-  final Color? color;
+  /// The tokens to render with. Defaults to [TagflowTheme.of].
+  final TagflowTheme? theme;
+
+  /// Whether the summary shows its focus outline without the focus, for a
+  /// cursor that is on it. See `TagflowHighlight`.
+  final bool highlighted;
 
   @override
   State<TagflowDisclosure> createState() => _DisclosureState();
@@ -367,43 +413,37 @@ class _DisclosureState extends State<TagflowDisclosure> {
     final duration = MediaQuery.disableAnimationsOf(context)
         ? Duration.zero
         : const Duration(milliseconds: 200);
-    final color = widget.color ?? TagflowTheme.of(context).mutedStyle.color;
+    final theme = widget.theme ?? TagflowTheme.of(context);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        FocusableActionDetector(
-          mouseCursor: SystemMouseCursors.click,
-          actions: {
-            ActivateIntent: CallbackAction<ActivateIntent>(
-              onInvoke: (_) => _toggle(),
-            ),
-          },
-          child: Semantics(
-            button: true,
-            expanded: _expanded,
+        Semantics(
+          // Its own node, or what is around it would read as the button.
+          container: true,
+          button: true,
+          expanded: _expanded,
+          onTap: _toggle,
+          child: Control(
             onTap: _toggle,
-            child: GestureDetector(
-              behavior: HitTestBehavior.opaque,
-              onTap: _toggle,
-              excludeFromSemantics: true,
-              child: Row(
-                children: [
-                  ExcludeSemantics(
-                    child: AnimatedRotation(
-                      turns: _expanded ? 0.25 : 0,
-                      duration: duration,
-                      child: CustomPaint(
-                        size: const Size.square(24),
-                        painter: _ChevronPainter(
-                          color ?? const Color(0xFF000000),
-                        ),
+            color: theme.focusColor,
+            highlighted: widget.highlighted,
+            child: Row(
+              children: [
+                ExcludeSemantics(
+                  child: AnimatedRotation(
+                    turns: _expanded ? 0.25 : 0,
+                    duration: duration,
+                    child: CustomPaint(
+                      size: const Size.square(24),
+                      painter: _ChevronPainter(
+                        theme.mutedStyle.color ?? theme.dividerColor,
                       ),
                     ),
                   ),
-                  const SizedBox(width: 4),
-                  Expanded(child: widget.summary),
-                ],
-              ),
+                ),
+                const SizedBox(width: 4),
+                Expanded(child: widget.summary),
+              ],
             ),
           ),
         ),

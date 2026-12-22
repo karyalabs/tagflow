@@ -9,7 +9,8 @@ final appRegistry = const TagflowRegistry()
     .withEmbeds({'acme.chart@1': _chart})
     .extend(tagflowMath);
 
-/// Links to `user:` show as a chip.
+/// Links to `user:` show as a chip. It is still a link, so a tap on it goes to
+/// the `onLink` of the view.
 InlineSpan? _mention(TagflowBlockContext context, Span span, TextStyle style) {
   final user = span.link;
   if (user?.scheme != 'user') return null; // Text, as usual.
@@ -17,19 +18,16 @@ InlineSpan? _mention(TagflowBlockContext context, Span span, TextStyle style) {
   return WidgetSpan(
     alignment: PlaceholderAlignment.baseline,
     baseline: TextBaseline.alphabetic,
-    child: GestureDetector(
-      onTap: () => context.onLink?.call(user!),
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 7),
-        decoration: ShapeDecoration(
-          color: color.withValues(alpha: 0.12),
-          shape: const StadiumBorder(),
-        ),
-        child: Text(
-          span.text,
-          style: style.copyWith(decoration: TextDecoration.none),
-          textScaler: TextScaler.noScaling, // The style is scaled.
-        ),
+    child: Container(
+      padding: const EdgeInsets.symmetric(horizontal: 7),
+      decoration: ShapeDecoration(
+        color: color.withValues(alpha: 0.12),
+        shape: const StadiumBorder(),
+      ),
+      child: Text(
+        span.text,
+        style: style.copyWith(decoration: TextDecoration.none),
+        textScaler: TextScaler.noScaling, // The style is scaled.
       ),
     ),
   );

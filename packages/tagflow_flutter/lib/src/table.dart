@@ -2,6 +2,7 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/widgets.dart' hide TableCell;
 import 'package:tagflow/tagflow.dart' show ColumnAlignment, TableBlock;
 import 'package:tagflow_flutter/src/block_context.dart';
+import 'package:tagflow_flutter/src/selection.dart';
 
 /// The built-in table: columns sized to their content between a minimum
 /// and a maximum width, header rows bold on a muted background, and a
@@ -11,6 +12,8 @@ import 'package:tagflow_flutter/src/block_context.dart';
 /// The table, its rows and its cells carry their semantics roles, and
 /// header cells the column header role.
 Widget buildTable(TagflowBlockContext context, TableBlock table) {
+  // A table without columns has nothing to show, and no layout.
+  if (table.columns.isEmpty) return const SizedBox.shrink();
   final theme = context.theme;
   final header = themedContext(
     context,
@@ -22,33 +25,39 @@ Widget buildTable(TagflowBlockContext context, TableBlock table) {
   );
   return SingleChildScrollView(
     scrollDirection: Axis.horizontal,
-    child: Table(
-      defaultColumnWidth: const MaxColumnWidth(
-        FixedColumnWidth(_minCellWidth),
-        MinColumnWidth(IntrinsicColumnWidth(), FixedColumnWidth(_maxCellWidth)),
-      ),
-      border: TableBorder.all(
-        color: theme.tableBorder.color,
-        width: theme.tableBorder.width,
-      ),
-      children: [
-        for (final (r, row) in table.rows.indexed)
-          TableRow(
-            decoration: r < table.headerRows
-                ? BoxDecoration(color: theme.codeBlockBackground)
-                : null,
-            children: [
-              for (final (c, cell) in row.indexed)
-                _cell(
-                  alignment: table.columns[c],
-                  isHeader: r < table.headerRows,
-                  child: (r < table.headerRows ? header : context).renderAll(
-                    cell.children,
-                  ),
-                ),
-            ],
+    child: SelectableBlocks(
+      child: Table(
+        defaultColumnWidth: const MaxColumnWidth(
+          FixedColumnWidth(_minCellWidth),
+          MinColumnWidth(
+            IntrinsicColumnWidth(),
+            FixedColumnWidth(_maxCellWidth),
           ),
-      ],
+        ),
+        border: TableBorder.all(
+          color: theme.tableBorder.color,
+          width: theme.tableBorder.width,
+        ),
+        children: [
+          for (final (r, row) in table.rows.indexed)
+            TableRow(
+              decoration: r < table.headerRows
+                  ? BoxDecoration(color: theme.codeBlockBackground)
+                  : null,
+              children: [
+                for (final (c, cell) in row.indexed)
+                  _cell(
+                    alignment: table.columns[c],
+                    isHeader: r < table.headerRows,
+                    child: SelectableBlocks(
+                      child: (r < table.headerRows ? header : context)
+                          .renderAll(cell.children),
+                    ),
+                  ),
+              ],
+            ),
+        ],
+      ),
     ),
   );
 }
