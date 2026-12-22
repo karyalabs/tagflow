@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- A [migration guide](../../docs/migrating-to-1.0.md) for apps on `0.0.x` and
+  `1.0.0-beta`.
 - **Breaking:** no design system dependency. tagflow_flutter now uses only
   `package:flutter/widgets.dart`, so apps built without Material no longer
   pull it in.
