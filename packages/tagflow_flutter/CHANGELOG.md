@@ -22,6 +22,24 @@
 - `TagflowView.onTask` makes task items tappable, with a screen reader
   tap action on the checkbox. The view reports the item; the app changes
   the document.
+- `TagflowSliver` renders a document lazily in a `CustomScrollView`, so
+  long documents scroll smoothly: only blocks near the viewport are built,
+  through the same registry, keys and block spacing as `TagflowView`.
+- Images fit phones: they scale down to the available width, keep their
+  aspect ratio when the block gives a width and height, have rounded
+  corners, and show a muted box with their alt text while they load or if
+  they fail.
+- `onImage` on the views reports image taps, with a screen reader tap
+  action on images that have alt text.
+- `imageResolver` on the views turns image URLs into `ImageProvider`s, so
+  apps can load images through their own cache or from assets and files.
+  `TagflowBlockContext.imageFor` and `onImage` give overrides the same.
+- Wide tables scroll horizontally instead of squeezing their cells.
+  Columns size to their content between 48 and 280 logical pixels, and
+  header cells are bold and carry the column header semantics role.
+- `TagflowStreamView` fades in blocks that an update adds, unless the
+  platform asks for reduced motion, and takes `onTask`, `onImage` and
+  `imageResolver` like `TagflowView`.
 - `TagflowDisclosure` is public and can be controlled with `expanded` and
   `onExpandedChanged`, so an override can drive disclosures from outside.
 

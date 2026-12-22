@@ -1,8 +1,11 @@
 import 'package:flutter/widgets.dart';
 import 'package:tagflow/code.dart' show BuiltInHighlighter, Highlighter;
-import 'package:tagflow/tagflow.dart' show CodeBlock, ListItem, TagflowDocument;
+import 'package:tagflow/tagflow.dart'
+    show CodeBlock, ImageBlock, ListItem, TagflowDocument;
 import 'package:tagflow_flutter/src/block_context.dart';
+import 'package:tagflow_flutter/src/body.dart';
 import 'package:tagflow_flutter/src/registry.dart';
+import 'package:tagflow_flutter/src/sliver.dart';
 import 'package:tagflow_flutter/src/theme.dart';
 
 /// Renders a [TagflowDocument] as native Flutter widgets.
@@ -12,7 +15,9 @@ import 'package:tagflow_flutter/src/theme.dart';
 /// expanded, when [document] is replaced by an updated one.
 ///
 /// Blocks render in a [Column] in document order, which is also the order
-/// screen readers follow. Put the view in a scrollable to scroll it.
+/// screen readers follow. Put the view in a scrollable to scroll it, or
+/// use a [TagflowSliver] for long documents, which builds only the blocks
+/// in view.
 class TagflowView extends StatelessWidget {
   /// Creates a view of [document].
   const TagflowView({
@@ -21,6 +26,8 @@ class TagflowView extends StatelessWidget {
     this.theme,
     this.onLink,
     this.onTask,
+    this.onImage,
+    this.imageResolver,
     this.selectable = false,
     this.highlighter = const BuiltInHighlighter(),
     this.onCopyCode,
@@ -46,6 +53,16 @@ class TagflowView extends StatelessWidget {
   /// new document back.
   final ValueChanged<ListItem>? onTask;
 
+  /// Called with an image the reader taps, for example to open it full
+  /// screen. Images with alt text get a screen reader tap action too.
+  /// Images are not interactive when this is null.
+  final ValueChanged<ImageBlock>? onImage;
+
+  /// Turns image URLs into the providers that load them, for example to
+  /// use an app's image cache or to load assets. Images load with a
+  /// [NetworkImage] when this is null.
+  final TagflowImageResolver? imageResolver;
+
   /// Whether the reader can select and copy text across blocks.
   ///
   /// Selection uses a [SelectableRegion] with no toolbar of its own, so it
@@ -67,21 +84,19 @@ class TagflowView extends StatelessWidget {
   final ValueChanged<CodeBlock>? onCopyCode;
 
   @override
-  Widget build(BuildContext context) {
-    final scope = ViewScope(
+  Widget build(BuildContext context) => buildDocument(
+    context,
+    document: document,
+    selectable: selectable,
+    scope: ViewScope(
       registry: registry,
       theme: theme ?? TagflowTheme.of(context),
       onLink: onLink,
       onTask: onTask,
+      onImage: onImage,
+      imageResolver: imageResolver,
       highlighter: highlighter,
       onCopyCode: onCopyCode,
-    );
-    final content = rootContext(context, scope).renderAll(document.blocks);
-    return selectable
-        ? SelectableRegion(
-            selectionControls: emptyTextSelectionControls,
-            child: content,
-          )
-        : content;
-  }
+    ),
+  );
 }

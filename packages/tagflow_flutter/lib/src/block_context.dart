@@ -2,7 +2,7 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/widgets.dart';
 import 'package:tagflow/code.dart' show BuiltInHighlighter, Highlighter;
 import 'package:tagflow/tagflow.dart'
-    show Block, CodeBlock, ListItem, Mark, Span;
+    show Block, CodeBlock, ImageBlock, ListItem, Mark, Span;
 import 'package:tagflow_flutter/src/builtins.dart';
 import 'package:tagflow_flutter/src/registry.dart';
 import 'package:tagflow_flutter/src/theme.dart';
@@ -50,6 +50,15 @@ final class TagflowBlockContext {
   /// Called with a code block whose copy button the reader activates, in
   /// place of copying it to the clipboard, or null to copy it.
   ValueChanged<CodeBlock>? get onCopyCode => _scope.onCopyCode;
+
+  /// Called with an image the reader taps, or null when images are not
+  /// interactive.
+  ValueChanged<ImageBlock>? get onImage => _scope.onImage;
+
+  /// The [ImageProvider] that loads [url], from the view's image resolver,
+  /// or a [NetworkImage] when it has none.
+  ImageProvider imageFor(Uri url) =>
+      _scope.imageResolver?.call(url) ?? NetworkImage(url.toString());
 
   /// Renders [block] through the registry, keyed by its id so it keeps its
   /// state while it stays in the document.
@@ -166,6 +175,8 @@ final class ViewScope {
     this.onTask,
     this.highlighter = const BuiltInHighlighter(),
     this.onCopyCode,
+    this.onImage,
+    this.imageResolver,
   });
 
   /// The registry blocks render through.
@@ -185,11 +196,56 @@ final class ViewScope {
 
   /// The code copy callback.
   final ValueChanged<CodeBlock>? onCopyCode;
+
+  /// The image tap callback.
+  final ValueChanged<ImageBlock>? onImage;
+
+  /// Turns image URLs into providers, or null for [NetworkImage].
+  final TagflowImageResolver? imageResolver;
+
+  /// A copy that renders with [theme].
+  ViewScope withTheme(TagflowTheme theme) => ViewScope(
+    registry: registry,
+    theme: theme,
+    onLink: onLink,
+    onTask: onTask,
+    highlighter: highlighter,
+    onCopyCode: onCopyCode,
+    onImage: onImage,
+    imageResolver: imageResolver,
+  );
 }
+
+/// Turns the URL of an image block into the [ImageProvider] that loads it.
+///
+/// Give one to a view to load images through an app's own cache, or from
+/// assets or files:
+///
+/// ```dart
+/// TagflowView(
+///   document: document,
+///   imageResolver: (url) => url.scheme == 'asset'
+///       ? AssetImage(url.path)
+///       : NetworkImage(url.toString()),
+/// )
+/// ```
+typedef TagflowImageResolver = ImageProvider Function(Uri url);
 
 /// Creates the context the top-level blocks of a view render from.
 TagflowBlockContext rootContext(BuildContext context, ViewScope scope) =>
     TagflowBlockContext._(context, scope, null, _RecognizerPool());
+
+/// A copy of [context] whose nested blocks render with [theme], such as
+/// the bold header cells of a table.
+TagflowBlockContext themedContext(
+  TagflowBlockContext context,
+  TagflowTheme theme,
+) => TagflowBlockContext._(
+  context.buildContext,
+  context._scope.withTheme(theme),
+  context.parent,
+  context._pool,
+).._self = context._self;
 
 /// Hosts one block: owns its link recognizers and builds it through the
 /// registry.
