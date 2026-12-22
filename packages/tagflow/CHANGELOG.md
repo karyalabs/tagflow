@@ -74,6 +74,25 @@
   block is looked up.
 - `MarkdownWriter` keeps lists in a row apart, and writes bold or italic
   bare URLs so that they read back.
+- `MarkdownWriter` no longer changes content it saves, and its output is
+  closer to what a person writes:
+  - Nested and touching marks such as `*Some **bold**, and more*` read back,
+    with `<strong>`, `<em>` or `<del>` where delimiters cannot work, as in
+    `a<strong>"b"</strong>c`.
+  - A character reference in a link or image URL, such as
+    `javascript&colon;`, is escaped so that no reader decodes it.
+  - Characters are escaped only where they would read as markup, so
+    `snake_case`, `AT&T`, `~/bin` and `[x]` stay as they are. Bare URLs and
+    email addresses stay bare.
+  - A link after `!`, line breaks at the end of a paragraph and in headings
+    and table cells, empty tasks, code languages with a backtick or a line
+    break, quotes that start with `[!NOTE]`, and lists that are empty, start
+    below 0 or start past nine digits are kept.
+  - Lists, code, quotes and other blocks in a table cell become lines of it
+    instead of disappearing.
+  - A paragraph with images or display math is written as one again, so the
+    ids after it stay the same.
+  - `<summary>` holds HTML, as GitHub does not read Markdown there.
 - Decoding JSON that nests more than 512 levels fails with a
   `DecodeException` instead of overflowing the stack.
 - Fixed a crash of `MarkdownAdapter` on a `<details>` tag inside a

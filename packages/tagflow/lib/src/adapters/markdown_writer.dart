@@ -1,27 +1,57 @@
+import 'dart:math' show max;
+
 import 'package:meta/meta.dart';
+import 'package:tagflow/src/adapters/markdown_inline_writer.dart';
 import 'package:tagflow/src/adapters/math.dart';
 import 'package:tagflow/src/model/blocks.dart';
 import 'package:tagflow/src/model/document.dart';
 import 'package:tagflow/src/model/span.dart';
 
 /// Writes a [TagflowDocument] as GitHub-flavored Markdown that
-/// `MarkdownAdapter` reads back to the same blocks.
+/// `MarkdownAdapter` reads back to the same content.
 ///
 /// Use it to save a document that is stored as Markdown after a change,
-/// such as a checked task. Everything `MarkdownAdapter` produces round
-/// trips, ids included. A few things Markdown cannot say are written as
-/// close as it gets:
+/// such as a checked task. The output is what a person would write: marks
+/// are `**bold**` and `*italic*`, and a character is escaped only where it
+/// would read as markup. Where the delimiters cannot work, as in
+/// `a<strong>"b"</strong>c`, the mark is an HTML tag.
+///
+/// The writer knows only what the document holds. What `MarkdownAdapter`
+/// leaves out, such as comments, raw HTML blocks and link titles, is not
+/// written back, and footnotes and reference links are written the way the
+/// document has them. Take front matter off before reading a file, as the
+/// adapter takes it for content. A few things Markdown cannot say are
+/// written as close as it gets:
 ///
 /// - underline, superscript and subscript marks are written as `<u>`,
-///   `<sup>` and `<sub>`, and a disclosure as `<details>` and `<summary>`
-///   around its content, the HTML that GitHub and `MarkdownAdapter` read;
+///   `<sup>` and `<sub>`, and a disclosure as `<details>` around its
+///   content and a `<summary>` of HTML, which GitHub and `MarkdownAdapter`
+///   both read;
+/// - spaces and line breaks at the edges of bold, italic and struck text
+///   move outside it, and spaces around a paragraph are dropped;
+/// - a bare URL or email address in text without a link stays bare, and so
+///   reads as a link;
 /// - math is written as `$...$`, or `` $`...`$ `` where that would not read
 ///   back, and as `$$` around its own lines; a literal dollar is escaped
 ///   only where it would read as math;
-/// - a callout's custom title is dropped (an alert has only its tone);
+/// - a callout's custom title and the size of an image are dropped;
 /// - an embed writes only its children;
-/// - a table without a header row gets an empty one, and hard line breaks
-///   in headings and table cells become spaces.
+/// - a list that starts below 0 or past nine digits starts at the nearest
+///   number Markdown has;
+/// - a table keeps one header row, and gets an empty one if it has none.
+///
+/// A table cell holds a single line of text, math and images. In it, line
+/// breaks and the ends of blocks become `<br>`, headings and the names of
+/// callouts bold text, list items lines that start with their marker,
+/// code blocks a code span for each line, and the rows of a nested table
+/// lines. Dividers are left out.
+///
+/// Markdown has no ids. `MarkdownAdapter` derives them from the position of
+/// a block, so they survive as long as the positions do: a document that was
+/// read from Markdown gets the same ids after a round trip, also where a
+/// paragraph was split around its images and display math. They shift after
+/// a block that was inserted or removed, and after one that the adapter
+/// dropped, such as a comment or an image its policy rejects.
 @immutable
 final class MarkdownWriter {
   /// Creates a writer.
@@ -37,34 +67,88 @@ final class MarkdownWriter {
   }
 }
 
-String _blocks(List<Block> blocks) => _parts(blocks).join('\n\n');
+String _blocks(List<Block> blocks) =>
+    _parts(blocks).map((part) => part.text).join('\n\n');
+
+/// The Markdown of one block, or of the pieces of one paragraph.
+typedef _Part = ({Block block, String text});
 
 /// The Markdown of each of [blocks] that has any.
-List<String> _parts(List<Block> blocks) {
-  final written = <String>[];
+List<_Part> _parts(List<Block> blocks) {
+  final parts = <_Part>[];
   // Two lists in a row would read as one, so every other one of them takes
   // the other marker.
-  ListBlock? previous;
   var alternate = false;
-  for (final block in blocks) {
-    final isNext = block is ListBlock && previous?.ordered == block.ordered;
-    alternate = isNext && !alternate;
+  for (final group in _groups(blocks, InlinePlace.paragraph)) {
+    final block = group.first;
+    final previous = parts.lastOrNull?.block;
+    alternate =
+        block is ListBlock &&
+        previous is ListBlock &&
+        previous.ordered == block.ordered &&
+        !alternate;
     final text = block is ListBlock
         ? _list(block, alternate: alternate)
+        : group.length > 1
+        ? writeInline(
+            _pieces(group, InlinePlace.paragraph),
+            InlinePlace.paragraph,
+          )
         : _block(block);
-    if (text.isEmpty) continue;
-    written.add(text);
-    previous = block is ListBlock ? block : null;
+    if (text.isNotEmpty) parts.add((block: block, text: text));
   }
-  return written;
+  return parts;
 }
 
+/// [blocks] in the groups that are written together. An embed gives way to
+/// its children, and every other block is alone, except for the pieces of a
+/// paragraph that was split around its images and display math: `b1` and
+/// the `b1.1`, `b1.2` and so on after it.
+List<List<Block>> _groups(List<Block> blocks, InlinePlace place) {
+  final groups = <List<Block>>[];
+  void add(Block block) {
+    if (block is EmbedBlock || block is ListItem) {
+      block.children.forEach(add);
+      return;
+    }
+    final group = groups.lastOrNull;
+    if (group != null &&
+        block.id == '${group.first.id}.${group.length}' &&
+        _isPiece(block, place) &&
+        _isPiece(group.last, place) &&
+        // Two texts in a row were never one paragraph.
+        !(block is ParagraphBlock && group.last is ParagraphBlock)) {
+      group.add(block);
+    } else {
+      groups.add([block]);
+    }
+  }
+
+  blocks.forEach(add);
+  return groups;
+}
+
+/// Whether [block] can stand in a line of text.
+bool _isPiece(Block block, InlinePlace place) => switch (block) {
+  ParagraphBlock(:final spans) => plainText(spans).trim().isNotEmpty,
+  ImageBlock() => true,
+  MathBlock(:final tex) =>
+    place == InlinePlace.cell ||
+        !tex.contains('\n') &&
+            MathDelimiter.doubleDollars.readsWhole('\$\$$tex\$\$'),
+  _ => false,
+};
+
 String _block(Block block) => switch (block) {
-  ParagraphBlock(:final spans) => _inline(spans),
+  ParagraphBlock(:final spans) => writeInline(
+    inlineRuns(spans),
+    InlinePlace.paragraph,
+  ),
   HeadingBlock(:final level, :final spans) =>
-    '${'#' * level} ${_inline(spans, breaks: false)}',
+    '${'#' * level} ${writeInline(inlineRuns(spans), InlinePlace.heading)}'
+        .trimRight(),
   ListBlock() => _list(block),
-  ListItem() => _blocks(block.children),
+  ListItem() || EmbedBlock() => _blocks(block.children),
   QuoteBlock(:final children) => _quote(_blocks(children)),
   CalloutBlock(:final tone, :final children) => _quote(
     [
@@ -73,43 +157,74 @@ String _block(Block block) => switch (block) {
     ].where((text) => text.isNotEmpty).join('\n'),
   ),
   DisclosureBlock() => _details(block),
-  CodeBlock(:final text, :final language) => _code(text, language),
+  CodeBlock(:final text, :final language) => _code(text, language ?? ''),
   MathBlock(:final tex) => _math(tex),
-  ImageBlock() => _image(block),
+  ImageBlock() => writeImage(block),
   DividerBlock() => '---',
   TableBlock() => _table(block),
-  EmbedBlock(:final children) => _blocks(children),
 };
 
+/// The largest number an ordered list can hold.
+const _maxNumber = 999999999;
+
 String _list(ListBlock list, {bool alternate = false}) {
-  // A list stays tight unless an item holds more than one text block.
-  final loose = list.items.any(
-    (item) => item.children.where((child) => child is! ListBlock).length > 1,
-  );
+  final bodies = [for (final item in list.items) _parts(item.children)];
+  // A list stays tight unless the blocks of an item need a blank line.
+  final loose = bodies.any((parts) {
+    for (var i = 1; i < parts.length; i++) {
+      if (!_canFollow(parts[i - 1], parts[i])) return true;
+    }
+    return false;
+  });
   final bullet = alternate ? '* ' : '- ';
   final delimiter = alternate ? ')' : '.';
-  final items = [
+  final start = list.start.clamp(0, _maxNumber - max(0, list.items.length - 1));
+  final separator = loose ? '\n\n' : '\n';
+  return [
     for (final (index, item) in list.items.indexed)
       _item(
-        item,
-        list.ordered ? '${list.start + index}$delimiter ' : bullet,
-        loose: loose,
+        list.ordered ? '${start + index}$delimiter ' : bullet,
+        item.checked,
+        bodies[index].map((part) => part.text).join(separator),
       ),
-  ];
-  return items.join(loose ? '\n\n' : '\n');
+  ].join(separator);
 }
 
-String _item(ListItem item, String marker, {required bool loose}) {
-  final task = switch (item.checked) {
+/// Whether [next] can start on the line after [part] in a list item: a list
+/// can, unless it would read as more of the paragraph.
+bool _canFollow(_Part part, _Part next) =>
+    next.block is ListBlock &&
+    switch (part.block) {
+      ParagraphBlock() || ImageBlock() => _interruptingList.hasMatch(next.text),
+      HeadingBlock() || CodeBlock() || ListBlock() => true,
+      _ => false,
+    };
+
+/// A list that ends a paragraph above it: with text, and numbered from 1.
+final _interruptingList = RegExp(r'^(?:[-*]|1[.)]) \S');
+
+final _divider = RegExp(r'^([-*])(?:[ \t]*\1){2,}[ \t]*$');
+
+String _item(String marker, bool? checked, String body) {
+  final task = switch (checked) {
     true => '[x] ',
     false => '[ ] ',
     null => '',
   };
-  final body = _parts(item.children).join(loose ? '\n\n' : '\n');
-  final pad = ' ' * marker.length;
   final lines = '$task$body'.split('\n');
+  // Markers and dashes on one line can read as a divider.
+  if (marker == '- ' && lines.first == '---') lines.first = '***';
+  final pad = ' ' * marker.length;
+  final first = '$marker${lines.first}';
   return [
-    '$marker${lines.first}'.trimRight(),
+    if (_divider.hasMatch(first)) ...[
+      marker.trimRight(),
+      '$pad${lines.first}',
+    ] else if (lines.first.isEmpty)
+      marker.trimRight()
+    else
+      // A task without text needs the space after its box.
+      first,
     for (final line in lines.skip(1))
       if (line.isEmpty) '' else '$pad$line',
   ].join('\n');
@@ -117,7 +232,8 @@ String _item(ListItem item, String marker, {required bool loose}) {
 
 String _details(DisclosureBlock block) {
   final open = '<details${block.initiallyExpanded ? ' open' : ''}>';
-  final summary = '<summary>${_inline(block.summary, breaks: false)}</summary>';
+  final text = writeInline(inlineRuns(block.summary), InlinePlace.summary);
+  final summary = '<summary>$text</summary>';
   final content = _blocks(block.children);
   // A blank line after the summary lets the content be Markdown again.
   return content.isEmpty
@@ -130,13 +246,21 @@ String _quote(String text) => [
     if (line.isEmpty) '>' else '> $line',
 ].join('\n');
 
-String _code(String text, String? language) {
-  final longest = RegExp('`+')
-      .allMatches(text)
-      .fold(0, (max, match) => match[0]!.length > max ? match[0]!.length : max);
-  final fence = '`' * (longest < 3 ? 3 : longest + 1);
-  return '$fence${language ?? ''}\n$text\n$fence';
+String _code(String text, String language) {
+  final info = language
+      .trim()
+      .replaceAll(RegExp(r'\s+'), ' ')
+      .replaceAll(_escapingBackslash, r'\\')
+      .replaceAll(characterReference, '&amp;');
+  // Only a tilde fence can hold a backtick in its language.
+  final mark = info.contains('`') ? '~' : '`';
+  final longest = longestRun(mark, text);
+  final fence = mark * (longest < 3 ? 3 : longest + 1);
+  final space = info.startsWith('~') ? ' ' : '';
+  return '$fence$space$info\n$text\n$fence';
 }
+
+final _escapingBackslash = RegExp(r'\\(?=[!-/:-@\[-`{-~])');
 
 String _math(String tex) {
   final text = trimTex(tex);
@@ -149,14 +273,13 @@ String _math(String tex) {
 
 final _blankLine = RegExp(r'\n[ \t]*\n');
 
-String _image(ImageBlock image) {
-  final alt = _escape(image.alt, close: '&#93;').replaceAll(r'$', r'\$');
-  return '![$alt](${_url(image.url)})';
-}
-
 String _table(TableBlock table) {
-  String row(List<TableCell> cells) =>
-      ['|', for (final cell in cells) ' ${_cell(cell)} |'].join();
+  if (table.columns.isEmpty) return '';
+  String row(List<TableCell> cells) {
+    final line = ['|', for (final cell in cells) ' ${_cell(cell)} |'].join();
+    // Dashes alone would be the line under a header.
+    return _delimiterRow.hasMatch(line) ? line.replaceFirst('-', r'\-') : line;
+  }
 
   final header = table.headerRows > 0
       ? table.rows.first
@@ -177,240 +300,131 @@ String _table(TableBlock table) {
   ].join('\n');
 }
 
-/// The content of a table cell on one line: its text, math and images.
-String _cell(TableCell cell) {
-  final parts = [
-    for (final block in cell.children)
-      switch (block) {
-        ParagraphBlock(:final spans) => _inline([
-          for (final span in spans)
-            if (span.has(Mark.math))
-              Span(_cellTex(span.text), marks: span.marks, link: span.link)
-            else
-              span,
-        ], breaks: false),
-        MathBlock(:final tex) =>
-          '\$\$${_cellTex(trimTex(tex)).replaceAll('\n', ' ')}\$\$',
-        ImageBlock() => _image(block),
-        _ => '',
-      },
-  ];
+final _delimiterRow = RegExp(r'^[-:| ]*$');
+
+/// The content of a table cell on one line.
+String _cell(TableCell cell) => writeInline(
+  _joined(_cellLines(cell.children)),
+  InlinePlace.cell,
   // A bar ends the cell wherever it is, even in code and math.
-  return parts
-      .where((part) => part.isNotEmpty)
-      .join(' ')
-      .replaceAllMapped(_openBar, (match) => '${match[1]}\\|');
-}
+).replaceAllMapped(_openBar, (match) => '${match[1]}\\|');
 
 final _openBar = RegExp(r'(?<!\\)((?:\\\\)*)\|');
-final _doubleBar = RegExp(r'(?<!\\)((?:\\\\)*)\\\|');
 
-/// [tex] with `\|` as `\Vert`, which is the same symbol: in a table `\|`
-/// reads as a single bar.
-String _cellTex(String tex) =>
-    tex.replaceAllMapped(_doubleBar, (match) => '${match[1]}\\Vert ');
-
-/// The marks Markdown can write, outermost first. HTML tags go outside the
-/// Markdown delimiters, so those always sit next to text and flank the way
-/// CommonMark needs. Code is innermost because nothing can nest inside a
-/// code span. Math is written as part of the text.
-const _written = [
-  Mark.underline,
-  Mark.superscript,
-  Mark.subscript,
-  Mark.strong,
-  Mark.emphasis,
-  Mark.strikethrough,
-  Mark.code,
+/// The lines a table cell shows for [blocks].
+List<List<InlineRun>> _cellLines(List<Block> blocks) => [
+  for (final group in _groups(blocks, InlinePlace.cell))
+    if (group.length > 1)
+      _pieces(group, InlinePlace.cell)
+    else
+      ...switch (group.first) {
+        ParagraphBlock(:final spans) => [inlineRuns(spans)],
+        HeadingBlock(:final spans) => [inlineRuns(_bold(spans))],
+        ListBlock(:final ordered, :final start, :final items) => [
+          for (final (index, item) in items.indexed)
+            ..._itemLines(item, ordered ? '${start + index}. ' : '- '),
+        ],
+        CalloutBlock(:final tone, :final title, :final children) => [
+          inlineRuns(
+            _bold(title.isEmpty ? [Span(tone.name.toUpperCase())] : title),
+          ),
+          ..._cellLines(children),
+        ],
+        DisclosureBlock(:final summary, :final children) => [
+          inlineRuns(summary),
+          ..._cellLines(children),
+        ],
+        CodeBlock(:final text) => [
+          for (final line in text.split(lineEnd))
+            inlineRuns([
+              Span(line, marks: const {Mark.code}),
+            ]),
+        ],
+        MathBlock() || ImageBlock() => [_pieces(group, InlinePlace.cell)],
+        TableBlock(:final rows) => [
+          for (final row in rows)
+            _joined([
+              for (final cell in row) _joined(_cellLines(cell.children)),
+            ], ' | '),
+        ],
+        QuoteBlock(:final children) ||
+        ListItem(:final children) ||
+        EmbedBlock(:final children) => _cellLines(children),
+        DividerBlock() => const [],
+      },
 ];
 
-const _opening = {
-  Mark.underline: '<u>',
-  Mark.superscript: '<sup>',
-  Mark.subscript: '<sub>',
-  Mark.strong: '**',
-  Mark.emphasis: '*',
-  Mark.strikethrough: '~~',
-};
-
-const _closing = {
-  Mark.underline: '</u>',
-  Mark.superscript: '</sup>',
-  Mark.subscript: '</sub>',
-  Mark.strong: '**',
-  Mark.emphasis: '*',
-  Mark.strikethrough: '~~',
-};
-
-/// Writes [spans] with a stack of open marks, so a mark shared by
-/// neighboring spans stays open across them. Delimiters always sit next to
-/// text, never whitespace, so they flank the way CommonMark needs.
-String _inline(List<Span> spans, {bool breaks = true}) {
-  final out = StringBuffer();
-  // Open marks, outermost first; a link counts as one outermost entry.
-  final open = <Object>[];
-  // Where literal dollars are in `out`.
-  final dollars = <int>{};
-  // `\[` opens display math if there is a `\]` after it, which only code
-  // and math hold as it is.
-  final openBracket =
-      spans.any(
-        (span) =>
-            (span.has(Mark.code) || span.has(Mark.math)) &&
-            span.text.contains(r'\]'),
-      )
-      ? '&#91;'
-      : r'\[';
-  var pending = '';
-
-  void close(Object entry) {
-    out.write(switch (entry) {
-      final Uri url => '](${_url(url)})',
-      final Mark mark => _closing[mark]!,
-      _ => '',
-    });
-  }
-
-  void closeTo(int depth) {
-    while (open.length > depth) {
-      close(open.removeLast());
-    }
-  }
-
-  final lineBreak = breaks ? '\\\n' : ' ';
-  String lines(String text) => text.replaceAll('\n', lineBreak);
-
-  for (final (index, span) in spans.indexed) {
-    final isMath = span.has(Mark.math);
-    final text = isMath ? trimTex(span.text) : span.text;
-    final core = isMath ? text : text.trim();
-    if (core.isEmpty) {
-      pending += lines(text);
-      continue;
-    }
-    final start = text.indexOf(core);
-    final lead = lines(text.substring(0, start));
-    final trail = lines(text.substring(start + core.length));
-    final wanted = <Object>[
-      ?span.link,
-      for (final mark in _written)
-        if (mark != Mark.code && span.marks.contains(mark)) mark,
-    ];
-    var keep = 0;
-    while (keep < open.length &&
-        keep < wanted.length &&
-        open[keep] == wanted[keep]) {
-      keep++;
-    }
-    closeTo(keep);
-    out.write(pending + lead);
-    pending = trail;
-    for (final entry in wanted.skip(keep)) {
-      open.add(entry);
-      out.write(entry is Uri ? '[' : _opening[entry as Mark]);
-    }
-    if (isMath) {
-      final next = index + 1 < spans.length ? spans[index + 1].text : '';
-      out.write(_mathSpan(core.replaceAll('\n', ' '), next));
-    } else if (span.has(Mark.code)) {
-      out.write(_codeSpan(core.replaceAll('\n', ' ')));
-    } else {
-      final escaped = _bareUrls(
-        span,
-        lines(
-          _escape(
-            core,
-            open: openBracket,
-            close: span.link == null ? ']' : '&#93;',
-          ),
-        ),
-      );
-      dollars.addAll(
-        r'$'.allMatches(escaped).map((match) => out.length + match.start),
-      );
-      out.write(escaped);
-    }
-  }
-  closeTo(0);
-  out.write(pending);
-  return _escapeLineStarts(_escapeDollars('$out', dollars)).trim();
+List<List<InlineRun>> _itemLines(ListItem item, String marker) {
+  final task = switch (item.checked) {
+    true => '[x] ',
+    false => '[ ] ',
+    null => '',
+  };
+  final lines = _cellLines(item.children);
+  return [
+    [
+      InlineRun(InlineKind.text, '$marker$task'),
+      if (lines.isNotEmpty) ...lines.first,
+    ],
+    ...lines.skip(1),
+  ];
 }
 
-/// Inline math [tex], followed by the text [next].
-String _mathSpan(String tex, String next) {
-  final written = '\$$tex\$';
-  final reads = !isDigit(next) && MathDelimiter.dollars.readsWhole(written);
-  // A backtick before a dollar would end the other form; TeX does not mind
-  // a space there.
-  return reads ? written : '\$`${tex.replaceAll(r'`$', r'` $')}`\$';
-}
+List<Span> _bold(List<Span> spans) => [
+  for (final span in spans)
+    Span(span.text, marks: {...span.marks, Mark.strong}, link: span.link),
+];
 
-/// [text] with a backslash before each of the literal [dollars] that would
-/// open math.
-String _escapeDollars(String text, Set<int> dollars) {
-  final out = StringBuffer();
-  var written = 0;
-  for (final at in dollarsToEscape(text, dollars)) {
-    out
-      ..write(text.substring(written, at))
-      ..write(r'\');
-    written = at;
-  }
-  out.write(text.substring(written));
-  return '$out';
-}
-
-/// The [written] text of [span], with bare URLs escaped where the delimiters
-/// of its marks would become part of them.
-String _bareUrls(Span span, String written) =>
-    span.link == null || span.marks.isEmpty
-    ? written
-    : written.replaceAllMapped(_urlMark, (match) => '\\${match[0]}');
-
-// The character that makes text a URL or an email address.
-final _urlMark = RegExp(r'(?<=\w):(?=//)|(?<=www)\.|(?<=\w)@(?=\w)');
-
-String _codeSpan(String text) {
-  final longest = RegExp('`+')
-      .allMatches(text)
-      .fold(0, (max, match) => match[0]!.length > max ? match[0]!.length : max);
-  final ticks = '`' * (longest + 1);
-  final pad = text.startsWith('`') || text.endsWith('`') ? ' ' : '';
-  return '$ticks$pad$text$pad$ticks';
-}
-
-final _special = RegExp(r'[\\`*_\[\]<>&~|]');
-
-/// [text] with a backslash before what Markdown would read as markup, and
-/// its brackets written as [open] and [close].
+/// [lines] that have any content as one, with [separator] between them.
 ///
-/// Only a link needs its closing brackets written another way, and `\]`
-/// would not do, as it can close display math.
-String _escape(String text, {String open = r'\[', String close = ']'}) =>
-    text.replaceAllMapped(
-      _special,
-      (match) => switch (match[0]!) {
-        '[' => open,
-        ']' => close,
-        final char => '\\$char',
-      },
-    );
+/// There is only a space around an image and display math, where the reader
+/// splits a paragraph anyway.
+List<InlineRun> _joined(
+  List<List<InlineRun>> lines, [
+  String separator = '\n',
+]) {
+  final joined = <InlineRun>[];
+  for (final line in lines) {
+    if (line.every((run) => run.text.isEmpty)) continue;
+    if (joined.isNotEmpty) {
+      final nextToBlock =
+          joined.last.kind == InlineKind.block ||
+          line.first.kind == InlineKind.block;
+      joined.add(InlineRun(InlineKind.text, nextToBlock ? ' ' : separator));
+    }
+    joined.addAll(line);
+  }
+  return joined;
+}
 
-final _lineStart = RegExp(r'^( {0,3})([#+\-=]|\d+(?=[.)]))', multiLine: true);
-
-/// Escapes what would start a heading, list or setext underline at the
-/// start of a line.
-String _escapeLineStarts(String text) =>
-    text.replaceAllMapped(_lineStart, (match) {
-      final marker = match[2]!;
-      return RegExp(r'^\d').hasMatch(marker)
-          ? '${match[1]}$marker\\'
-          : '${match[1]}\\$marker';
-    });
-
-/// A link destination. One with parentheses or spaces goes in angle
-/// brackets, which keep it exactly.
-String _url(Uri url) {
-  final text = url.toString();
-  return text.contains(RegExp(r'[\s()]')) ? '<$text>' : text;
+/// The pieces of one paragraph as its content.
+List<InlineRun> _pieces(List<Block> pieces, InlinePlace place) {
+  final runs = <InlineRun>[];
+  Block? previous;
+  for (final piece in pieces) {
+    if (previous != null) {
+      runs.add(
+        // A row of images, such as badges, has each on its own line.
+        place == InlinePlace.paragraph &&
+                previous is ImageBlock &&
+                piece is ImageBlock
+            ? InlineRun(InlineKind.block, '\n')
+            : InlineRun(InlineKind.text, ' '),
+      );
+    }
+    previous = piece;
+    switch (piece) {
+      case ParagraphBlock(:final spans):
+        runs.addAll(inlineRuns(spans));
+      case ImageBlock():
+        runs.add(InlineRun(InlineKind.block, writeImage(piece)));
+      case MathBlock(:final tex):
+        final text = trimTex(tex).replaceAll('\n', ' ');
+        if (text.isEmpty) break;
+        runs.add(InlineRun(InlineKind.block, '\$\$$text\$\$'));
+      case _:
+        break;
+    }
+  }
+  return runs;
 }
