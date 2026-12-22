@@ -84,7 +84,12 @@ final markdown = const MarkdownWriter().write(fromMarkdown);
 
 `MarkdownWriter` writes a document back as Markdown that the adapter reads
 to the same blocks, so content stored as Markdown can be edited through
-patches (checking a task, for example) and saved again.
+patches (checking a task, for example) and saved again. The output is plain
+Markdown: `**bold**`, escapes only where they matter, and an HTML tag only
+where Markdown has no way to say it. What the adapter does not read, such as
+comments and link titles, is not in the document and so not in the output,
+and a table cell keeps its blocks as lines of text. Take front matter off
+first: the adapter reads it as content.
 
 `MarkdownAdapter` reads what people paste from models and docs: GitHub
 alerts, task lists, tables, footnotes, `<details>` blocks (with Markdown

@@ -123,10 +123,6 @@ bool _isSpace(String char) => char.trim().isEmpty;
 
 final _word = RegExp(r'^\s*\w*\s*$');
 
-/// Whether [text] starts with an ASCII digit.
-@internal
-bool isDigit(String text) => text.isNotEmpty && text.codeUnitAt(0) ^ 0x30 <= 9;
-
 /// [tex] without the whitespace around it, which means nothing in TeX,
 /// except the space of a trailing `\ `.
 @internal
