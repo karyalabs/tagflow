@@ -1,5 +1,8 @@
 import 'package:flutter/widgets.dart';
-import 'package:tagflow/tagflow.dart' show DocumentUpdate, TagflowDocument;
+import 'package:tagflow/tagflow.dart'
+    show DocumentUpdate, ImageBlock, ListItem, TagflowDocument;
+import 'package:tagflow_flutter/src/block_context.dart';
+import 'package:tagflow_flutter/src/body.dart';
 import 'package:tagflow_flutter/src/registry.dart';
 import 'package:tagflow_flutter/src/theme.dart';
 import 'package:tagflow_flutter/src/view.dart';
@@ -15,8 +18,10 @@ import 'package:tagflow_flutter/src/view.dart';
 ///
 /// Each update rebuilds the view with the new document. Blocks keep their
 /// ids across updates, so only changed blocks rebuild and finished blocks
-/// keep their state. The view does not own [updates]; whoever created the
-/// producer closes it.
+/// keep their state. Blocks that an update adds fade in briefly, unless
+/// the platform asks for reduced motion; blocks of [initial] show at once.
+/// The view does not own [updates]; whoever created the producer closes
+/// it.
 class TagflowStreamView extends StatelessWidget {
   /// Creates a view that shows [initial] until the first of [updates].
   const TagflowStreamView({
@@ -25,6 +30,9 @@ class TagflowStreamView extends StatelessWidget {
     this.registry = const TagflowRegistry(),
     this.theme,
     this.onLink,
+    this.onTask,
+    this.onImage,
+    this.imageResolver,
     this.selectable = false,
     super.key,
   });
@@ -44,18 +52,39 @@ class TagflowStreamView extends StatelessWidget {
   /// See [TagflowView.onLink].
   final ValueChanged<Uri>? onLink;
 
+  /// See [TagflowView.onTask].
+  final ValueChanged<ListItem>? onTask;
+
+  /// See [TagflowView.onImage].
+  final ValueChanged<ImageBlock>? onImage;
+
+  /// See [TagflowView.imageResolver].
+  final TagflowImageResolver? imageResolver;
+
   /// See [TagflowView.selectable].
   final bool selectable;
 
   @override
-  Widget build(BuildContext context) => StreamBuilder<DocumentUpdate>(
-    stream: updates,
-    builder: (context, snapshot) => TagflowView(
-      document: snapshot.data?.document ?? initial ?? TagflowDocument.empty(),
+  Widget build(BuildContext context) {
+    final scope = ViewScope(
       registry: registry,
-      theme: theme,
+      theme: theme ?? TagflowTheme.of(context),
       onLink: onLink,
-      selectable: selectable,
-    ),
-  );
+      onTask: onTask,
+      onImage: onImage,
+      imageResolver: imageResolver,
+    );
+    return StreamBuilder<DocumentUpdate>(
+      stream: updates,
+      builder: (context, snapshot) => buildDocument(
+        context,
+        document: snapshot.data?.document ?? initial ?? TagflowDocument.empty(),
+        scope: scope,
+        selectable: selectable,
+        entrance: snapshot.hasData
+            ? BlockEntrance.fadeIn
+            : BlockEntrance.appear,
+      ),
+    );
+  }
 }

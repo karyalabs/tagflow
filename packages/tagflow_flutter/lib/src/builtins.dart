@@ -2,6 +2,8 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/widgets.dart' hide TableCell;
 import 'package:tagflow/tagflow.dart';
 import 'package:tagflow_flutter/src/block_context.dart';
+import 'package:tagflow_flutter/src/image.dart';
+import 'package:tagflow_flutter/src/table.dart';
 
 /// Builds the built-in widget for [block].
 ///
@@ -37,7 +39,7 @@ Widget buildBuiltIn(TagflowBlockContext context, Block block) {
         child: context.renderAll(children),
       ),
     CodeBlock(:final text) => _code(context, text),
-    ImageBlock() => _image(context, block),
+    ImageBlock() => buildImage(context, block),
     DividerBlock() => ExcludeSemantics(
       child: Container(
         height: 1,
@@ -45,7 +47,7 @@ Widget buildBuiltIn(TagflowBlockContext context, Block block) {
         color: theme.dividerColor,
       ),
     ),
-    TableBlock() => _table(context, block),
+    TableBlock() => buildTable(context, block),
     EmbedBlock() => context.registry.buildFallback(context, block),
   };
 }
@@ -187,67 +189,6 @@ Widget _code(TagflowBlockContext context, String text) {
         style: style.copyWith(fontSize: scaler.scale(style.fontSize ?? 14)),
       ),
     ),
-  );
-}
-
-Widget _image(TagflowBlockContext context, ImageBlock image) {
-  final alt = image.alt;
-  // Until the image loads, and if it fails, the alt text stands in for it,
-  // so the image has a size and screen readers still find it.
-  Widget placeholder() => alt.isEmpty
-      ? SizedBox(width: image.width, height: image.height)
-      : ExcludeSemantics(child: Text(alt, style: context.theme.mutedStyle));
-  // The label sits outside the image so it holds while the placeholder
-  // shows; an empty alt marks the image decorative and hides it.
-  return Align(
-    alignment: AlignmentDirectional.centerStart,
-    child: Semantics(
-      container: alt.isNotEmpty,
-      image: alt.isNotEmpty,
-      label: alt.isEmpty ? null : alt,
-      child: Image.network(
-        image.url.toString(),
-        width: image.width,
-        height: image.height,
-        excludeFromSemantics: true,
-        frameBuilder: (_, child, frame, synchronous) =>
-            frame == null && !synchronous ? placeholder() : child,
-        errorBuilder: (_, _, _) => placeholder(),
-      ),
-    ),
-  );
-}
-
-Widget _table(TagflowBlockContext context, TableBlock table) {
-  final theme = context.theme;
-  final background = theme.codeBlockBackground;
-  return Table(
-    border: TableBorder.all(
-      color: theme.tableBorder.color,
-      width: theme.tableBorder.width,
-    ),
-    children: [
-      for (final (r, row) in table.rows.indexed)
-        TableRow(
-          decoration: r < table.headerRows
-              ? BoxDecoration(color: background)
-              : null,
-          children: [
-            for (final (c, cell) in row.indexed)
-              Padding(
-                padding: const EdgeInsets.all(8),
-                child: Align(
-                  alignment: switch (table.columns[c]) {
-                    ColumnAlignment.start => AlignmentDirectional.topStart,
-                    ColumnAlignment.center => AlignmentDirectional.topCenter,
-                    ColumnAlignment.end => AlignmentDirectional.topEnd,
-                  },
-                  child: context.renderAll(cell.children),
-                ),
-              ),
-          ],
-        ),
-    ],
   );
 }
 

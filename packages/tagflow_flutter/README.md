@@ -28,5 +28,38 @@ TagflowView(
 - **Semantics.** Headings carry their level, list items their position,
   task items their checked state, images their alt text, links link
   semantics and disclosures their expanded state.
+- **Long documents.** `TagflowSliver` builds only the blocks in view. Put
+  it in a `CustomScrollView` with your own slivers:
+
+  ```dart
+  CustomScrollView(
+    slivers: [
+      SliverPadding(
+        padding: const EdgeInsets.all(16),
+        sliver: TagflowSliver(document: document, onLink: launchUrl),
+      ),
+    ],
+  )
+  ```
+
+- **Images.** Images scale down to the screen width, keep their aspect
+  ratio and show their alt text while loading. `onImage` reports taps (for
+  a full-screen viewer), and `imageResolver` loads them your way:
+
+  ```dart
+  TagflowView(
+    document: document,
+    onImage: (image) => openViewer(image.url),
+    imageResolver: (url) => CachedNetworkImageProvider(url.toString()),
+  )
+  ```
+
+  To replace the image widget entirely, override `ImageBlock` in the
+  registry.
+- **Tables.** Wide tables scroll sideways instead of squeezing, with
+  columns sized to their content and bold header cells.
+- **Streaming.** `TagflowStreamView` fades in new blocks as an answer
+  streams in, and skips the fade when the platform asks for reduced
+  motion.
 - **State.** Each block is keyed by its id, so a document update rebuilds only
   what changed and keeps state such as an open disclosure.
