@@ -27,13 +27,13 @@ class _WriteScreenState extends State<WriteScreen> {
 
   final _markdown = _MarkdownController(text: playgroundMarkdown);
   final _focus = FocusNode();
-  late TagflowDocument _document = _adapter.parse(_markdown.text);
+  late var _file = MarkdownFile.parse(_markdown.text, adapter: _adapter);
   _Output _output = _Output.page;
 
+  // Only the box in the text changes, so the cursor stays where it is.
   void _toggle(ListItem task) => setState(() {
-    final patch = _document.edit((e) => e.toggleTask(task.id));
-    _document = _document.apply(patch).value ?? _document;
-    _markdown.text = const MarkdownWriter().write(_document);
+    _file = _file.update((e) => e.toggleTask(task.id));
+    _markdown.value = _markdown.value.copyWith(text: _file.text);
   });
 
   @override
@@ -46,6 +46,7 @@ class _WriteScreenState extends State<WriteScreen> {
   @override
   Widget build(BuildContext context) {
     final colors = AppColors.of(context);
+    final document = _file.document;
     return SplitView(
       source: Pane(
         title: 'Markdown, yours to edit',
@@ -61,13 +62,14 @@ class _WriteScreenState extends State<WriteScreen> {
             expands: true,
             maxLines: null,
             keyboardType: TextInputType.multiline,
-            onChanged: (text) =>
-                setState(() => _document = _adapter.parse(text)),
+            onChanged: (text) => setState(
+              () => _file = MarkdownFile.parse(text, adapter: _adapter),
+            ),
           ),
         ),
       ),
       result: Pane(
-        title: '${_document.allBlocks.length} blocks, one TagflowDocument',
+        title: '${document.allBlocks.length} blocks, one TagflowDocument',
         trailing: Segmented<_Output>(
           options: const {_Output.page: 'Page', _Output.json: 'JSON'},
           selected: _output,
@@ -76,7 +78,7 @@ class _WriteScreenState extends State<WriteScreen> {
         child: switch (_output) {
           _Output.page => ScrollingPage(
             child: TagflowView(
-              document: _document,
+              document: document,
               onLink: widget.onLink,
               onTask: _toggle,
               selectable: true,
@@ -84,7 +86,7 @@ class _WriteScreenState extends State<WriteScreen> {
           ),
           _Output.json => Source(
             const JsonEncoder.withIndent('  ')
-                .convert(TagflowJson.encodeDocument(_document)),
+                .convert(TagflowJson.encodeDocument(document)),
             language: 'json',
           ),
         },

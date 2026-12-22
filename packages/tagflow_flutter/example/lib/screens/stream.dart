@@ -84,11 +84,7 @@ class _StreamScreenState extends State<StreamScreen> {
             spacing: 20,
             children: [
               const _Question(streamQuestion),
-              TagflowStreamView(
-                updates: _answer.updates,
-                initial: _answer.document,
-                onLink: widget.onLink,
-              ),
+              TagflowStreamView.markdown(_answer, onLink: widget.onLink),
             ],
           ),
         ),
