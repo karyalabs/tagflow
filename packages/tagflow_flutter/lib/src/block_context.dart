@@ -1,6 +1,8 @@
 import 'package:flutter/gestures.dart';
 import 'package:flutter/widgets.dart';
-import 'package:tagflow/tagflow.dart' show Block, ListItem, Mark, Span;
+import 'package:tagflow/code.dart' show BuiltInHighlighter, Highlighter;
+import 'package:tagflow/tagflow.dart'
+    show Block, CodeBlock, ListItem, Mark, Span;
 import 'package:tagflow_flutter/src/builtins.dart';
 import 'package:tagflow_flutter/src/registry.dart';
 import 'package:tagflow_flutter/src/theme.dart';
@@ -41,6 +43,13 @@ final class TagflowBlockContext {
   /// Called with a task item whose checkbox the reader taps, or null when
   /// tasks are read-only.
   ValueChanged<ListItem>? get onTask => _scope.onTask;
+
+  /// Highlights code blocks, or null when highlighting is off.
+  Highlighter? get highlighter => _scope.highlighter;
+
+  /// Called with a code block whose copy button the reader activates, in
+  /// place of copying it to the clipboard, or null to copy it.
+  ValueChanged<CodeBlock>? get onCopyCode => _scope.onCopyCode;
 
   /// Renders [block] through the registry, keyed by its id so it keeps its
   /// state while it stays in the document.
@@ -155,6 +164,8 @@ final class ViewScope {
     required this.theme,
     required this.onLink,
     this.onTask,
+    this.highlighter = const BuiltInHighlighter(),
+    this.onCopyCode,
   });
 
   /// The registry blocks render through.
@@ -168,6 +179,12 @@ final class ViewScope {
 
   /// The task callback.
   final ValueChanged<ListItem>? onTask;
+
+  /// The code highlighter.
+  final Highlighter? highlighter;
+
+  /// The code copy callback.
+  final ValueChanged<CodeBlock>? onCopyCode;
 }
 
 /// Creates the context the top-level blocks of a view render from.

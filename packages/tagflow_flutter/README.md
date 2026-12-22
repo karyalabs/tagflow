@@ -25,6 +25,25 @@ TagflowView(
   `TagflowThemeScope`, or let the view use `TagflowTheme.fallback` for the
   platform's brightness. Map your own Material, Cupertino or custom tokens
   onto it.
+- **Code.** Code blocks are syntax highlighted (with the
+  `BuiltInHighlighter` from `package:tagflow/code.dart`), colored by
+  `TagflowTheme.codeTheme`, and have a header with their language and a
+  Copy button. Long lines scroll sideways.
+
+  ```dart
+  TagflowView(
+    document: document,
+    highlighter: myHighlighter, // or null to turn highlighting off
+    onCopyCode: (block) => showCopiedToast(), // replaces the clipboard copy
+    theme: TagflowTheme.fallback().copyWith(
+      codeTheme: TagflowCodeTheme.light.merge({
+        TokenKind.comment: const TextStyle(fontStyle: FontStyle.italic),
+      }),
+    ),
+  )
+  ```
+
+  `TagflowCodeBlock` is public, so a registry override can reuse it.
 - **Semantics.** Headings carry their level, list items their position,
   task items their checked state, images their alt text, links link
   semantics and disclosures their expanded state.

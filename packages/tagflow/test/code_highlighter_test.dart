@@ -16,7 +16,7 @@ void main() {
     final cases = <(String, String, Map<String, TokenKind>)>[
       (
         'dart',
-        "@override\nFuture<void> main() async {\n"
+        '@override\nFuture<void> main() async {\n'
             "  final x = 'hi'; // greet\n  print(0xFF);\n}",
         {
           '@override': TokenKind.meta,

@@ -169,7 +169,8 @@ void main() {
           .semanticsOwner!
           .rootSemanticsNode!,
     );
-    expect(labels, ['print(1);', 'After']);
+    // The copy button heads the code, in reading order.
+    expect(labels, ['Copy code', 'print(1);', 'After']);
     handle.dispose();
   });
 }

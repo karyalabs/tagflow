@@ -2,6 +2,7 @@ import 'dart:ui' show lerpDouble;
 
 import 'package:flutter/widgets.dart';
 import 'package:tagflow/tagflow.dart' show CalloutTone;
+import 'package:tagflow_flutter/src/code_theme.dart';
 
 /// The typed design tokens a `TagflowView` renders with.
 ///
@@ -30,6 +31,7 @@ class TagflowTheme {
     required this.dividerColor,
     this.blockSpacing = 12,
     this.listIndent = 24,
+    this.codeTheme = TagflowCodeTheme.light,
   }) : assert(headingStyles.length == 6, 'one heading style per level');
 
   /// A plain, readable theme for [brightness], built on [base].
@@ -101,6 +103,7 @@ class TagflowTheme {
       mutedStyle: body.copyWith(fontSize: size * 0.75, color: muted),
       tableBorder: BorderSide(color: line),
       dividerColor: line,
+      codeTheme: dark ? TagflowCodeTheme.dark : TagflowCodeTheme.light,
     );
   }
 
@@ -161,6 +164,9 @@ class TagflowTheme {
   /// bullet, number or checkbox.
   final double listIndent;
 
+  /// The colors of highlighted code in code blocks.
+  final TagflowCodeTheme codeTheme;
+
   /// The style of a heading of [level], from 1 to 6.
   TextStyle headingStyle(int level) => headingStyles[(level - 1).clamp(0, 5)];
 
@@ -183,6 +189,7 @@ class TagflowTheme {
     Color? dividerColor,
     double? blockSpacing,
     double? listIndent,
+    TagflowCodeTheme? codeTheme,
   }) {
     return TagflowTheme(
       paragraphStyle: paragraphStyle ?? this.paragraphStyle,
@@ -198,6 +205,7 @@ class TagflowTheme {
       dividerColor: dividerColor ?? this.dividerColor,
       blockSpacing: blockSpacing ?? this.blockSpacing,
       listIndent: listIndent ?? this.listIndent,
+      codeTheme: codeTheme ?? this.codeTheme,
     );
   }
 
@@ -230,6 +238,7 @@ class TagflowTheme {
       dividerColor: Color.lerp(dividerColor, other.dividerColor, t)!,
       blockSpacing: lerpDouble(blockSpacing, other.blockSpacing, t)!,
       listIndent: lerpDouble(listIndent, other.listIndent, t)!,
+      codeTheme: codeTheme.lerp(other.codeTheme, t),
     );
   }
 }

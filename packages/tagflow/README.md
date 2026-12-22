@@ -91,3 +91,25 @@ A patch for an older revision comes back `stale`, an unknown id `unknown`,
 and a change that would break the document, such as a duplicate id,
 `invalid`. Patches travel as JSON with `TagflowJson.encodePatch` and
 `decodePatch`.
+
+## Syntax highlighting
+
+`package:tagflow/code.dart` splits code into typed tokens, in pure Dart, so
+a renderer can color it. `tagflow_flutter` uses it for every code block.
+
+```dart
+import 'package:tagflow/code.dart';
+
+const highlighter = BuiltInHighlighter();
+for (final token in highlighter.highlight(source, language: 'dart')) {
+  print('${token.kind.name}: ${token.text}');
+}
+```
+
+`BuiltInHighlighter` reads Dart, JavaScript and TypeScript, Python, JSON,
+YAML, shell, Swift, Kotlin, Java, C and C++, C#, Go, Rust, HTML and XML,
+CSS, SQL, Markdown and diffs. Names and aliases (`ts`, `sh`, `yml`,
+`language-py`) match case-insensitively. It runs in linear time, never
+throws, and its tokens always join back to the input; code in a language
+it does not know comes back as one plain token. Implement `Highlighter` to
+plug in your own.
