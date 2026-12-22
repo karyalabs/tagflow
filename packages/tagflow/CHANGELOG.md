@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+- `package:tagflow/build.dart` builds documents without hand-written ids:
+  `doc([...])` with `paragraph`, `heading`, `bullets`, `numbered`, `item`,
+  `task`, `quote`, `callout`, `disclosure`, `codeBlock`, `image`,
+  `divider`, `table` and `embed`, and inline helpers `spans`, `bold`,
+  `italic`, `underline`, `strike`, `code`, `superscript`, `subscript` and
+  `link`. Ids follow the positional scheme of the codec; explicit ids win
+  and assigned ids never collide. `BlockDraft.of` wraps an existing block.
+- `document.outline`, `document.tasks` (with `done` and `remaining`),
+  `document.links` and `document.wordCount`.
+- `document.edit((e) => ...)` builds a `DocumentPatch` with `insert`,
+  `insertAfter`, `insertBefore`, `append`, `prepend`, `replace`, `remove`,
+  `move`, `toggleTask`, `setTask` and `setText`. Inserted drafts get fresh
+  ids that never collide.
 - `MarkdownWriter` writes a document as Markdown that `MarkdownAdapter`
   reads back to the same blocks.
 
