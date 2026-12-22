@@ -41,7 +41,8 @@ void main() {
           '<pre><code class="language-dart">\nif (a &lt; b) {}\n\n</code>'
           '</pre><pre>plain<br>lines</pre><hr>'
           '<img src="https://a.dev/c.png" alt="A &quot;cat&quot;" width="20"'
-          ' height="10.5">',
+          ' height="10.5"><a href="https://a.dev"><img src="https://a.dev/i"'
+          ' id="ci"></a>',
       'math':
           r'<p>a <b><span class="math math-inline">\(x &lt; y\)</span></b>'
           r'<span class="math math-inline">\(z\)</span></p>'
@@ -179,9 +180,17 @@ void main() {
           spans: [Span('x', link: Uri.parse('javascript:alert(1)'))],
         ),
         ImageBlock(id: 'b1', url: Uri.parse('data:image/png;base64,AA')),
+        ImageBlock(
+          id: 'b2',
+          url: Uri.parse('https://a.dev/i'),
+          link: Uri.parse('javascript:alert(1)'),
+        ),
       ],
     );
-    expect(const HtmlWriter().write(document), '<p>x</p>\n');
+    expect(
+      const HtmlWriter().write(document),
+      '<p>x</p>\n<img src="https://a.dev/i" alt="">\n',
+    );
   });
 
   test('should write an empty document as empty text', () {

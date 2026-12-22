@@ -91,11 +91,14 @@ paragraph*.
 ''',
   '''
 这是**粗体**和`代码`。 👩‍💻 **ok** 🎉
-### Without blank lines
+### Without blank lines ![i](https://x.io/i.png)
+[![a](https://x.io/a.png)](https://x.io/1) [![b](https://x.io/b.png)](https://x.io/2)
 **Key points:**
 - **Speed**: *very* fast
 - `code` first
 * Other list
+* [ ]
+* [x] task
 ~~~dart
 final a = "**";
 ```
@@ -205,6 +208,7 @@ void main() {
       ('a possible link', 'a [text', 'a'),
       ('a long aside', 'a [${'b ' * 80}', 'a [${'b ' * 80}'),
       ('an image', 'a\n\n![alt](https://x', 'a'),
+      ('a linked image', 'a\n\n[![alt](https://x.io/i.png)', 'a'),
       ('a tag', 'a <kb', 'a'),
       ('a character reference', 'a &am', 'a'),
       ('an escape', r'a\', 'a'),

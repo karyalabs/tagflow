@@ -2,6 +2,29 @@
 
 ## Unreleased
 
+- A README keeps its badges, links and image sizes when it is opened as a
+  document and saved again.
+  - `ImageBlock.link` is where a tap on an image leads. `MarkdownAdapter` and
+    `HtmlAdapter` read it from `[![CI](badge.svg)](url)` and
+    `<a href><img></a>`, the writers and the JSON codec (as `"link"`) write
+    it, `image(..., link: ...)` builds it, `document.links` lists it, and the
+    content policy checks it: a rejected link goes, the image stays.
+  - `MarkdownAdapter` reads the `width` and `height` of an `<img>`, which it
+    ignored. `MarkdownWriter` writes an image that has a size as an `<img>`
+    tag, and any other as `![alt](url)`.
+  - An image in a Markdown heading becomes an `ImageBlock` next to the
+    heading, as in `HtmlAdapter`, instead of its alt text in it.
+    `MarkdownWriter` writes both on one line again.
+- `- [ ]` with nothing after it, not even a space, is an empty task, as
+  editors strip the space. `MarkdownWriter` still writes the space, which
+  GitHub needs.
+- `MarkdownWriter` no longer adds spaces to blank lines of code in a list
+  item on every save.
+- `BuiltInHighlighter` styles Markdown further: list and quote markers and
+  the delimiters of emphasis are operators, bold text is a heading, link
+  texts are strings, and task boxes and inline code are constants (code was a
+  string, which the default theme barely sets off from text). Delimiters that
+  close nothing, as in `2 * 3`, stay plain.
 - `MarkdownAdapter` keeps the images in raw HTML blocks, such as an `<img>`
   on its own line or the `<p align="center"><img ...></p>` of a README. Tags
   of no HTML element stay text, so `List<int>` and `<think>` no longer

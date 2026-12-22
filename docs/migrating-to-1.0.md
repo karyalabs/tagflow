@@ -870,8 +870,9 @@ These compile and run, so look for them.
   table cells), font sizes, `<mark>`, `<small>` and `<font>` have no effect.
   Bold, italic, underline, strikethrough, superscript and subscript still
   work, also from a `style` attribute.
-- **An image in a paragraph splits it.** Images are blocks, so text before and
-  after one becomes two paragraphs.
+- **An image in a paragraph or heading splits it.** Images are blocks, so text
+  before and after one becomes two paragraphs. A link around an image is its
+  `ImageBlock.link`.
 - **Empty paragraphs disappear**, including `<p>&nbsp;</p>` used as a spacer.
 - **Code blocks are highlighted** and have a header with a Copy button. To turn
   the colors off, use `TagflowScope(highlighter: const PlainHighlighter())`,
@@ -897,10 +898,10 @@ These compile and run, so look for them.
 
 **From 1.0.0-beta**
 
-- **HTML blocks in Markdown are dropped**, except `<details>`. A `<table>` or
-  `<p align="center">` in a README disappears, and so does an `<img>` alone on
-  its line. Tags inside a line of text, such as `<b>`, `<sup>`, `<br>`, `<a>`
-  and `<img>`, still work.
+- **HTML blocks in Markdown are dropped**, except `<details>` and images. Of a
+  `<table>` or `<p align="center">` in a README only the images stay, with
+  their links and sizes. Tags inside a line of text, such as `<b>`, `<sup>`,
+  `<br>`, `<a>` and `<img>`, still work.
 - **Markdown math is read as math.** `$x$` becomes a formula, shown as TeX
   source without `tagflow_math`. Prices such as `$5 and $10` stay text. Turn it
   off with `MarkdownAdapter(math: false)`.
@@ -910,8 +911,6 @@ These compile and run, so look for them.
   block is used; the `id` of a `<div>` or `<section>` around blocks is lost.
   `data-tagflow-id` is not read. A duplicate id quietly becomes a generated one,
   where the beta threw. Check anything that stored an id.
-- **A link around an image is lost.** The image stays, and a tap goes to
-  `onImage`, which does not know the link.
 - **`onCopyCode` replaces the copy.** The beta called `onCopy` after it wrote
   to the clipboard. Now your callback has to write to it.
 - **The depth limit is 64 blocks**, where it was 128 elements.
@@ -927,8 +926,8 @@ that says what you use it for.
 - Highlighted (`<mark>`) and small text.
 - Reading the original tag, attributes or classes of a block.
 - Metadata on blocks or documents. Only an `EmbedBlock` carries your data.
-- A link around an image.
-- Raw HTML blocks inside Markdown, whether adapted or shown as text.
+- Raw HTML blocks inside Markdown, whether adapted or shown as text, except
+  for their images.
 - Choosing what text an image adds to a selection.
 - A widget-level `errorBuilder`.
 - Old JSON: there is no converter for the beta format.

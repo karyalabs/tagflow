@@ -22,6 +22,9 @@ final class HtmlTag {
   /// The name of the element, in lower case.
   final String name;
 
+  /// The tag as it is written.
+  String get source => _html.substring(start, end);
+
   /// Whether this is an end tag.
   bool get isClosing => _html.startsWith('/', start + 1);
 
@@ -95,6 +98,23 @@ bool startsUnknownTag(String line) {
   final name = HtmlTag.nameAt(line, line.length - line.trimLeft().length);
   return name != null && !isHtmlElement(name);
 }
+
+/// Reads a `width` or `height` attribute in pixels. Percentages are not
+/// modeled, so they read as unknown, as do sizes no image can have.
+@internal
+double? readPixels(String? raw) {
+  if (raw == null || raw.trim().endsWith('%')) return null;
+  final match = _dimension.firstMatch(raw);
+  final size = match == null ? 0.0 : double.parse(match[1]!);
+  return size > 0 && size.isFinite ? size : null;
+}
+
+final _dimension = RegExp(r'^\s*(\d+(?:\.\d+)?)');
+
+/// [size] as [readPixels] reads it.
+@internal
+String writePixels(double size) =>
+    size == size.roundToDouble() ? '${size.round()}' : '$size';
 
 const _elements = {
   'a', 'abbr', 'address', 'area', 'article', 'aside', 'audio', 'b', //

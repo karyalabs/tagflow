@@ -172,10 +172,12 @@ final class _Sanitizer {
   List<Span> spans(List<Span> spans) => [
     for (final span in spans)
       if (span.link case final target?)
-        Span(span.text, marks: span.marks, link: policy.link('$target'))
+        Span(span.text, marks: span.marks, link: link(target))
       else
         span,
   ];
+
+  Uri? link(Uri? target) => target == null ? null : policy.link('$target');
 
   Block? block(Block block, int depth) {
     List<Block> inner(List<Block> children) => blocks(children, depth + 1);
@@ -216,6 +218,7 @@ final class _Sanitizer {
           id: id,
           url: allowed,
           alt: alt,
+          link: link(block.link),
           width: block.width,
           height: block.height,
         ),

@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:meta/meta.dart';
 import 'package:tagflow/src/adapters/html.dart';
+import 'package:tagflow/src/adapters/html_tag.dart';
 import 'package:tagflow/src/model/blocks.dart';
 import 'package:tagflow/src/model/document.dart';
 import 'package:tagflow/src/model/span.dart';
@@ -51,7 +52,8 @@ enum LinkRel {
 /// - inline math is a `<span class="math math-inline">\(...\)</span>` and
 ///   display math a `<div class="math math-display">\[...\]</div>`, which
 ///   MathJax and KaTeX's auto-render extension typeset;
-/// - an image is an `<img>` with `src`, `alt`, `width` and `height`;
+/// - an image is an `<img>` with `src`, `alt`, `width` and `height`, in an
+///   `<a>` when it has a link;
 /// - a divider is an `<hr>`;
 /// - a table has a `<thead>` for its header rows and a `<tbody>`; centered
 ///   and end-aligned cells get a `text-align` style;
@@ -154,13 +156,22 @@ final class _Writer {
     ].join(),
     MathBlock(:final tex) =>
       '<div${_id(block)} class="math math-display">\\[${_text(tex)}\\]</div>',
-    ImageBlock(:final url, :final alt, :final width, :final height) => [
-      '<img${_id(block)} src="${_attribute('$url')}"',
-      ' alt="${_attribute(alt)}"',
-      if (width != null) ' width="${_number(width)}"',
-      if (height != null) ' height="${_number(height)}"',
-      '>',
-    ].join(),
+    ImageBlock(
+      :final url,
+      :final alt,
+      :final link,
+      :final width,
+      :final height,
+    ) =>
+      [
+        if (link != null) _openLink(link),
+        '<img${_id(block)} src="${_attribute('$url')}"',
+        ' alt="${_attribute(alt)}"',
+        if (width != null) ' width="${writePixels(width)}"',
+        if (height != null) ' height="${writePixels(height)}"',
+        '>',
+        if (link != null) '</a>',
+      ].join(),
     DividerBlock() => '<hr${_id(block)}>',
     TableBlock() => _table(block),
     EmbedBlock(:final type, :final attributes, :final children) => [
@@ -262,7 +273,7 @@ final class _Writer {
       for (final entry in wanted.skip(keep)) {
         open.add(entry);
         out.write(switch (entry) {
-          final Uri url => '<a href="${_attribute('$url')}"$_linkAttributes>',
+          final Uri url => _openLink(url),
           _ => '<${_markTags[entry]}>',
         });
       }
@@ -277,6 +288,9 @@ final class _Writer {
     }
     return out.toString();
   }
+
+  String _openLink(Uri url) =>
+      '<a href="${_attribute('$url')}"$_linkAttributes>';
 
   static String _close(Object entry) =>
       entry is Uri ? '</a>' : '</${_markTags[entry]}>';
@@ -315,9 +329,6 @@ String _align(ColumnAlignment alignment) => switch (alignment) {
   ColumnAlignment.center => ' style="text-align: center"',
   ColumnAlignment.end => ' style="text-align: end"',
 };
-
-String _number(double value) =>
-    value == value.roundToDouble() ? '${value.round()}' : '$value';
 
 String _text(String text) => text
     .replaceAll('&', '&amp;')

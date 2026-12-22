@@ -22,7 +22,9 @@ import 'package:tagflow/src/model/span.dart';
 /// - an embed is the text of its children.
 ///
 /// Marks are dropped. A link is its text, followed by its URL in
-/// parentheses with [includeLinkUrls] unless the text already says it.
+/// parentheses with [includeLinkUrls] unless the text already says it. A
+/// linked image is written the same way, and is only the URL when it has no
+/// alt text.
 @immutable
 final class PlainTextWriter {
   /// Creates a writer.
@@ -48,10 +50,15 @@ final class PlainTextWriter {
       while (index < spans.length && spans[index].link == link) {
         run.write(spans[index++].text);
       }
-      out.write(run);
-      if (link != null && !_saysUrl('$run', link)) out.write(' ($link)');
+      out.write(_linked('$run', link));
     }
     return out.toString();
+  }
+
+  /// [text] with the URL of its [link] when it is wanted and not there yet.
+  String _linked(String text, Uri? link) {
+    if (!includeLinkUrls || link == null || _saysUrl(text, link)) return text;
+    return text.isEmpty ? '$link' : '$text ($link)';
   }
 
   String _blocks(List<Block> blocks, String separator) =>
@@ -77,7 +84,7 @@ final class PlainTextWriter {
     ].where((text) => text.isNotEmpty).join('\n\n'),
     CodeBlock(:final text) => text,
     MathBlock(:final tex) => tex,
-    ImageBlock(:final alt) => alt.trim(),
+    ImageBlock(:final alt, :final link) => _linked(alt.trim(), link),
     DividerBlock() => '---',
     TableBlock(:final rows) => [
       for (final row in rows)

@@ -184,6 +184,7 @@ abstract final class TagflowJson {
       :final id,
       :final url,
       :final alt,
+      :final link,
       :final width,
       :final height,
     ) =>
@@ -192,6 +193,7 @@ abstract final class TagflowJson {
         'id': id,
         'url': url.toString(),
         if (alt.isNotEmpty) 'alt': alt,
+        'link': ?link?.toString(),
         'width': ?width,
         'height': ?height,
       },
@@ -279,6 +281,7 @@ abstract final class TagflowJson {
           id: id,
           url: r.uri('url'),
           alt: r.optionalString('alt') ?? '',
+          link: r.optionalUri('link'),
           width: r.optionalDouble('width'),
           height: r.optionalDouble('height'),
         ),
@@ -334,7 +337,7 @@ abstract final class TagflowJson {
           ).indexed)
             _enumByName(name, Mark.values, '$path/marks/$i'),
       },
-      link: r.has('link') ? r.uri('link') : null,
+      link: r.optionalUri('link'),
     );
   }
 
@@ -438,6 +441,8 @@ final class _Reader {
     return Uri.tryParse(raw) ??
         (throw DecodeException('malformed URL', path: '$path/$key'));
   }
+
+  Uri? optionalUri(String key) => has(key) ? uri(key) : null;
 
   T enumValue<T extends Enum>(String key, List<T> values) =>
       _enumByName(string(key), values, '$path/$key');

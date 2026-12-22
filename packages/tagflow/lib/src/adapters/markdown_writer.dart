@@ -1,5 +1,6 @@
 import 'dart:math' show max;
 
+import 'package:collection/collection.dart';
 import 'package:meta/meta.dart';
 import 'package:tagflow/src/adapters/markdown_inline_writer.dart';
 import 'package:tagflow/src/adapters/math.dart';
@@ -34,7 +35,9 @@ import 'package:tagflow/src/model/span.dart';
 /// - math is written as `$...$`, or `` $`...`$ `` where that would not read
 ///   back, and as `$$` around its own lines; a literal dollar is escaped
 ///   only where it would read as math;
-/// - a callout's custom title and the size of an image are dropped;
+/// - an image with a size is written as an `<img>` tag, as Markdown has no
+///   way to size one;
+/// - a callout's custom title is dropped;
 /// - an embed writes only its children;
 /// - a list that starts below 0 or past nine digits starts at the nearest
 ///   number Markdown has;
@@ -49,7 +52,8 @@ import 'package:tagflow/src/model/span.dart';
 /// Markdown has no ids. `MarkdownAdapter` derives them from the position of
 /// a block, so they survive as long as the positions do: a document that was
 /// read from Markdown gets the same ids after a round trip, also where a
-/// paragraph was split around its images and display math. They shift after
+/// paragraph or heading was split around its images and display math. They
+/// shift after
 /// a block that was inserted or removed, and after one that the adapter
 /// dropped, such as a comment or an image its policy rejects.
 @immutable
@@ -90,10 +94,7 @@ List<_Part> _parts(List<Block> blocks) {
     final text = block is ListBlock
         ? _list(block, alternate: alternate)
         : group.length > 1
-        ? writeInline(
-            _pieces(group, InlinePlace.paragraph),
-            InlinePlace.paragraph,
-          )
+        ? _line(group)
         : _block(block);
     if (text.isNotEmpty) parts.add((block: block, text: text));
   }
@@ -102,8 +103,8 @@ List<_Part> _parts(List<Block> blocks) {
 
 /// [blocks] in the groups that are written together. An embed gives way to
 /// its children, and every other block is alone, except for the pieces of a
-/// paragraph that was split around its images and display math: `b1` and
-/// the `b1.1`, `b1.2` and so on after it.
+/// paragraph or heading that was split around its images and display math:
+/// `b1` and the `b1.1`, `b1.2` and so on after it.
 List<List<Block>> _groups(List<Block> blocks, InlinePlace place) {
   final groups = <List<Block>>[];
   void add(Block block) {
@@ -116,8 +117,7 @@ List<List<Block>> _groups(List<Block> blocks, InlinePlace place) {
         block.id == '${group.first.id}.${group.length}' &&
         _isPiece(block, place) &&
         _isPiece(group.last, place) &&
-        // Two texts in a row were never one paragraph.
-        !(block is ParagraphBlock && group.last is ParagraphBlock)) {
+        _isOneLine(group, block)) {
       group.add(block);
     } else {
       groups.add([block]);
@@ -128,8 +128,28 @@ List<List<Block>> _groups(List<Block> blocks, InlinePlace place) {
   return groups;
 }
 
+/// Whether [next] can have been in one paragraph or heading with [pieces].
+bool _isOneLine(List<Block> pieces, Block next) {
+  if (next is ImageBlock) return true;
+  final last = pieces.reversed.firstWhereOrNull(
+    (piece) => piece is! ImageBlock,
+  );
+  return switch ((last, next)) {
+    (null, _) => true,
+    // Two texts in a row were never one.
+    (ParagraphBlock() || HeadingBlock(), ParagraphBlock() || HeadingBlock())
+        when identical(last, pieces.last) =>
+      false,
+    (HeadingBlock(level: final a), HeadingBlock(level: final b)) => a == b,
+    // Display math in a heading is part of its text.
+    _ => last is! HeadingBlock && next is! HeadingBlock,
+  };
+}
+
 /// Whether [block] can stand in a line of text.
 bool _isPiece(Block block, InlinePlace place) => switch (block) {
+  HeadingBlock(:final spans) =>
+    place == InlinePlace.paragraph && plainText(spans).trim().isNotEmpty,
   ParagraphBlock(:final spans) => plainText(spans).trim().isNotEmpty,
   ImageBlock() => true,
   MathBlock(:final tex) =>
@@ -144,9 +164,7 @@ String _block(Block block) => switch (block) {
     inlineRuns(spans),
     InlinePlace.paragraph,
   ),
-  HeadingBlock(:final level, :final spans) =>
-    '${'#' * level} ${writeInline(inlineRuns(spans), InlinePlace.heading)}'
-        .trimRight(),
+  HeadingBlock() => _heading(block.level, inlineRuns(block.spans)),
   ListBlock() => _list(block),
   ListItem() || EmbedBlock() => _blocks(block.children),
   QuoteBlock(:final children) => _quote(_blocks(children)),
@@ -163,6 +181,20 @@ String _block(Block block) => switch (block) {
   DividerBlock() => '---',
   TableBlock() => _table(block),
 };
+
+/// The paragraph or heading that was split into [pieces].
+String _line(List<Block> pieces) {
+  final heading = pieces.whereType<HeadingBlock>().firstOrNull;
+  return heading == null
+      ? writeInline(
+          _pieces(pieces, InlinePlace.paragraph),
+          InlinePlace.paragraph,
+        )
+      : _heading(heading.level, _pieces(pieces, InlinePlace.heading));
+}
+
+String _heading(int level, List<InlineRun> content) =>
+    '${'#' * level} ${writeInline(content, InlinePlace.heading)}'.trimRight();
 
 /// The largest number an ordered list can hold.
 const _maxNumber = 999999999;
@@ -195,6 +227,8 @@ String _list(ListBlock list, {bool alternate = false}) {
 bool _canFollow(_Part part, _Part next) =>
     next.block is ListBlock &&
     switch (part.block) {
+      // The block of a tag goes on until a blank line.
+      final ImageBlock image when _isTag(image) => false,
       ParagraphBlock() || ImageBlock() => _interruptingList.hasMatch(next.text),
       HeadingBlock() || CodeBlock() || ListBlock() => true,
       _ => false,
@@ -223,10 +257,11 @@ String _item(String marker, bool? checked, String body) {
     ] else if (lines.first.isEmpty)
       marker.trimRight()
     else
-      // A task without text needs the space after its box.
+      // GitHub needs the space after the box of a task without text.
       first,
     for (final line in lines.skip(1))
-      if (line.isEmpty) '' else '$pad$line',
+      // `MarkdownAdapter` keeps the indent of a line of spaces, as in code.
+      if (line.trim().isEmpty) line else '$pad$line',
   ].join('\n');
 }
 
@@ -397,24 +432,31 @@ List<InlineRun> _joined(
   return joined;
 }
 
-/// The pieces of one paragraph as its content.
+/// Whether [image] is written as a tag with nothing around it, which starts
+/// a block of HTML when it is alone on a line.
+bool _isTag(ImageBlock image) =>
+    image.link == null && (image.width != null || image.height != null);
+
+/// The pieces of one paragraph or heading as its content.
 List<InlineRun> _pieces(List<Block> pieces, InlinePlace place) {
   final runs = <InlineRun>[];
   Block? previous;
   for (final piece in pieces) {
     if (previous != null) {
       runs.add(
-        // A row of images, such as badges, has each on its own line.
+        // A row of images, such as badges, has each on its own line. A tag
+        // alone on the first line would make the others HTML, too.
         place == InlinePlace.paragraph &&
                 previous is ImageBlock &&
-                piece is ImageBlock
+                piece is ImageBlock &&
+                !(previous == pieces.first && _isTag(previous))
             ? InlineRun(InlineKind.block, '\n')
             : InlineRun(InlineKind.text, ' '),
       );
     }
     previous = piece;
     switch (piece) {
-      case ParagraphBlock(:final spans):
+      case ParagraphBlock(:final spans) || HeadingBlock(:final spans):
         runs.addAll(inlineRuns(spans));
       case ImageBlock():
         runs.add(InlineRun(InlineKind.block, writeImage(piece)));

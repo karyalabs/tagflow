@@ -370,21 +370,29 @@ BlockDraft mathBlock(String tex, {String? id}) =>
     BlockDraft._(id, (id, _) => MathBlock(id: id, tex: tex));
 
 /// An image loaded from [url] and described by [alt]. An empty [alt] marks
-/// it as decorative.
+/// it as decorative. A tap on it leads to [link].
 ///
-/// Throws a [FormatException] when [url] is not a valid URI.
+/// Throws a [FormatException] when [url] or [link] is not a valid URI.
 BlockDraft image(
   String url, {
   String alt = '',
+  String? link,
   double? width,
   double? height,
   String? id,
 }) {
   final source = Uri.parse(url);
+  final target = link == null ? null : Uri.parse(link);
   return BlockDraft._(
     id,
-    (id, _) =>
-        ImageBlock(id: id, url: source, alt: alt, width: width, height: height),
+    (id, _) => ImageBlock(
+      id: id,
+      url: source,
+      alt: alt,
+      link: target,
+      width: width,
+      height: height,
+    ),
   );
 }
 

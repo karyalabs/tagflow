@@ -86,7 +86,8 @@ final markdown = const MarkdownWriter().write(fromMarkdown);
 to the same blocks, so content stored as Markdown can be edited through
 patches (checking a task, for example) and saved again. The output is plain
 Markdown: `**bold**`, escapes only where they matter, and an HTML tag only
-where Markdown has no way to say it. What the adapter does not read, such as
+where Markdown has no way to say it, such as `<img width="200">` for an image
+with a size. What the adapter does not read, such as
 comments and link titles, is not in the document and so not in the output,
 and a table cell keeps its blocks as lines of text. Take front matter off
 first: the adapter reads it as content.
@@ -94,6 +95,12 @@ first: the adapter reads it as content.
 `MarkdownAdapter` reads what people paste from models and docs: GitHub
 alerts, task lists, tables, footnotes, `<details>` blocks (with Markdown
 inside) and inline HTML such as `<sup>`, `<kbd>` and `<br>`.
+
+Images are blocks, so an image in a line of text splits it, and a row of
+badges is one `ImageBlock` each. `[![CI](badge.svg)](url)` and
+`<a href="url"><img src="badge.svg"></a>` keep their target as
+`ImageBlock.link`. Of an HTML block other than `<details>`, such as
+`<p align="center">`, only the images are read.
 
 `package:tagflow/html.dart` adds `HtmlAdapter` and `HtmlWriter`. The adapter
 reads CMS and editor HTML, including the inline styles a Google Docs or Word

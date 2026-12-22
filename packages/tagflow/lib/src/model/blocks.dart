@@ -380,6 +380,7 @@ final class ImageBlock extends Block {
     required String id,
     required this.url,
     this.alt = '',
+    this.link,
     this.width,
     this.height,
   }) : super(id) {
@@ -394,6 +395,10 @@ final class ImageBlock extends Block {
   /// fails to load.
   final String alt;
 
+  /// Where a tap on the image leads, as for a badge in a README, or null when
+  /// it leads nowhere.
+  final Uri? link;
+
   /// The intended width in logical pixels, when known.
   final double? width;
 
@@ -406,11 +411,12 @@ final class ImageBlock extends Block {
       other.id == id &&
       other.url == url &&
       other.alt == alt &&
+      other.link == link &&
       other.width == width &&
       other.height == height;
 
   @override
-  int get hashCode => Object.hash(id, url, alt, width, height);
+  int get hashCode => Object.hash(id, url, alt, link, width, height);
 }
 
 /// A thematic break between sections.

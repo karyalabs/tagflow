@@ -114,7 +114,7 @@ void main() {
     final built = doc([
       callout(CalloutTone.tip, 'Body', title: 'Tip'),
       disclosure('More', [paragraph('hidden')], expanded: true),
-      image('https://example.com/a.png', alt: 'A'),
+      image('https://example.com/a.png', alt: 'A', link: '/a'),
       mathBlock('x^2'),
       divider(),
       embed('acme.chart@1', attributes: {'n': 1}),
@@ -128,5 +128,6 @@ void main() {
       DividerBlock,
       EmbedBlock,
     ]);
+    expect((built.blocks[2] as ImageBlock).link, Uri.parse('/a'));
   });
 }

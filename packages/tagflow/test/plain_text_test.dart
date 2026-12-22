@@ -50,15 +50,17 @@ void main() {
   test('should follow links with their URL unless the text says it', () {
     const markdown =
         'Read [the **docs**](https://a.dev/docs), <https://b.dev>, '
-        'www.c.dev and <d@e.dev>.';
+        'www.c.dev and <d@e.dev>.\n\n'
+        '[![CI](https://a.dev/i.png)](https://a.dev/ci) '
+        '[![](https://a.dev/i.png)](https://a.dev)';
     expect(
       _text(markdown),
-      'Read the docs, https://b.dev, www.c.dev and d@e.dev.',
+      'Read the docs, https://b.dev, www.c.dev and d@e.dev.\n\nCI',
     );
     expect(
       _text(markdown, includeLinkUrls: true),
       'Read the docs (https://a.dev/docs), https://b.dev, www.c.dev and '
-      'd@e.dev.',
+      'd@e.dev.\n\nCI (https://a.dev/ci)\n\nhttps://a.dev',
     );
   });
 }

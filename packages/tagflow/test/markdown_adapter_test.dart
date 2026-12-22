@@ -190,7 +190,73 @@ void main() {
             Span(' y'),
           ],
         ),
-        ImageBlock(id: 'b0.1', url: Uri.parse('https://x.dev/i.png'), alt: 'i'),
+        ImageBlock(
+          id: 'b0.1',
+          url: Uri.parse('https://x.dev/i.png'),
+          alt: 'i',
+          width: 20,
+        ),
+      ],
+    ),
+    'badges with their links and sizes under the policy': (
+      '[![a](https://x.dev/i.png)](https://x.dev/1) [![b][i]][l]\n'
+          '[<img src="https://x.dev/i.png" width="50%" height=9>](/rel) '
+          '<a href="javascript:x"><img src="https://x.dev/i.png"></a>\n\n'
+          '[i]: https://x.dev/i.png\n[l]: https://x.dev/2',
+      [
+        ImageBlock(
+          id: 'b0',
+          url: Uri.parse('https://x.dev/i.png'),
+          alt: 'a',
+          link: Uri.parse('https://x.dev/1'),
+        ),
+        ImageBlock(
+          id: 'b0.1',
+          url: Uri.parse('https://x.dev/i.png'),
+          alt: 'b',
+          link: Uri.parse('https://x.dev/2'),
+        ),
+        ImageBlock(
+          id: 'b0.2',
+          url: Uri.parse('https://x.dev/i.png'),
+          link: Uri.parse('/rel'),
+          height: 9,
+        ),
+        ImageBlock(id: 'b0.3', url: Uri.parse('https://x.dev/i.png')),
+      ],
+    ),
+    'images in headings, with the alt text of rejected ones': (
+      '# T ![a](https://x.dev/i.png)\n\n# ![b](rel.png)\n\n#',
+      [
+        HeadingBlock(id: 'b0', level: 1, spans: [Span('T')]),
+        ImageBlock(id: 'b0.1', url: Uri.parse('https://x.dev/i.png'), alt: 'a'),
+        HeadingBlock(id: 'b1', level: 1, spans: [Span('b')]),
+        HeadingBlock(id: 'b2', level: 1, spans: const []),
+      ],
+    ),
+    'tasks with nothing after the box': (
+      '- [ ]\n- [X]\n\n  a\n- \\[ ]\n\n[ ]',
+      [
+        ListBlock(
+          id: 'b0',
+          items: [
+            ListItem(id: 'b0.0', checked: false, children: const []),
+            ListItem(
+              id: 'b0.1',
+              checked: true,
+              children: [
+                ParagraphBlock(id: 'b0.1.0', spans: [Span('a')]),
+              ],
+            ),
+            ListItem(
+              id: 'b0.2',
+              children: [
+                ParagraphBlock(id: 'b0.2.0', spans: [Span('[ ]')]),
+              ],
+            ),
+          ],
+        ),
+        ParagraphBlock(id: 'b1', spans: [Span('[ ]')]),
       ],
     ),
     'autolinks under the policy and backslash hard breaks': (
@@ -313,7 +379,11 @@ void main() {
           url: Uri.parse('https://x.dev/i.png'),
           alt: 'a > b',
         ),
-        ImageBlock(id: 'b1', url: Uri.parse('https://x.dev/i.png')),
+        ImageBlock(
+          id: 'b1',
+          url: Uri.parse('https://x.dev/i.png'),
+          link: Uri.parse('https://x.dev'),
+        ),
         ImageBlock(id: 'b1.1', url: Uri.parse('https://x.dev/i.png')),
       ],
     ),

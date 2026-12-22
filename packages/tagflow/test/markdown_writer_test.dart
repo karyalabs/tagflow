@@ -58,12 +58,19 @@ b
           '\n\n# C \\#\n\n- \\[ ] a\n- \\- b\n- - +\n- ***\n\n'
           '> [\\!NOTE]\n\n| a |\n| --- |\n| \\-- |',
       'line breaks': 'one<br>\n\n<br>two\\\nthree<br> four\n\n# a<br>b',
-      'empty tasks': '- [ ] \n- [x] done',
+      'empty tasks': '- [ ]\n- [x] done\n- \\[x]',
       'blocks in items': '- a\n\n  3. b\n- - c\n\n  d\n- a\n\n  -\n- <details></details>\n  - e',
+      'spaces in code in items': '- a\n\n  ```\n  b\n   \n  c\n  ```',
       'code languages': '~~~a`b\nx\n~~~\n\n~~~ ~c++\n~~~~~\nx',
       'split paragraphs':
           r'a ![i](https://x.io/i.png) b $$x$$'
-          '\n\n![j](https://x.io/j.png)\n![k](https://x.io/k.png)\n\nc',
+          '\n\n![j](https://x.io/j.png)\n![k](https://x.io/k.png)\n\nc\n\n'
+          '## ![l](https://x.io/l.png) d [![m](https://x.io/m.png)](/m)',
+      'images with a size':
+          '<img src="https://x.io/?a=1&amp;b" alt="&quot;|<\\\$`" width="9.5">\n\n'
+          '<img src="https://x.io/b.png" width="9"> ![c](https://x.io/c.png)\n\n'
+          '- <img src="https://x.io/d.png" height="9">\n\n  - e\n\n'
+          '| <img src="https://x.io/f.png" alt="g\\|h" width="9"> |\n|-|',
     };
     for (final MapEntry(key: name, value: markdown) in samples.entries) {
       test('should round trip $name', () {
@@ -106,7 +113,10 @@ b
           '**Key:** *some **bold** text*, https://x.io/a_b?c=1&d=2 and me@x.io.',
       'image rows':
           '![a](https://x.io/a.png)\n![b](https://x.io/b.png)\n\n'
-          'See ![c](https://x.io/c.png) here',
+          'See ![c](https://x.io/c.png) here\n\n'
+          '[![d](https://x.io/d.png)](https://x.io)\n'
+          '[<img src="https://x.io/e.png" alt="e" width="20">](https://x.io)\n\n'
+          '<img src="https://x.io/f.png" alt="f" width="20" height="9.5">',
       'table line breaks': '| a<br>b |\n| --- |',
     };
     for (final MapEntry(key: name, value: markdown) in written.entries) {

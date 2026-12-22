@@ -109,10 +109,25 @@ void main() {
       ),
       (
         'md',
-        '# Title\nSee `code`.\n```dart\nfinal x = 1;\n```',
+        '# Title\nSee `` `code` ``, 2 * 3 and snake_case.\n'
+            '- [ ] some **bold *text*** and [docs](https://a.dev/b_(c))\n'
+            '> [![badge][img]](/rel)\n'
+            '```dart\nfinal x = 1;\n```',
         {
           '# Title': TokenKind.heading,
-          '`code`': TokenKind.string,
+          '`` `code` ``': TokenKind.constant,
+          ', 2 * 3 and snake_case.': TokenKind.plain,
+          '-': TokenKind.operator,
+          '[ ]': TokenKind.constant,
+          '**': TokenKind.operator,
+          'bold': TokenKind.heading,
+          '***': TokenKind.operator,
+          'docs': TokenKind.string,
+          'https://a.dev/b_(c)': TokenKind.attribute,
+          '>': TokenKind.operator,
+          'badge': TokenKind.string,
+          'img': TokenKind.attribute,
+          '/rel': TokenKind.attribute,
           'final': TokenKind.keyword,
         },
       ),
@@ -161,6 +176,7 @@ void main() {
         '"\\ /* <a b="\' ](x `\${ \$( r#" \'a ```\n\t@ 0x1e+ #',
       ).join();
       final stopwatch = Stopwatch()..start();
+      _highlighter.highlight('[a](b **c _`[![' * 20000, language: 'md');
       for (final language in BuiltInHighlighter.languages) {
         final tokens = _highlighter.highlight(nasty, language: language);
         expect(tokens.map((t) => t.text).join(), nasty, reason: language);

@@ -24,6 +24,7 @@ final _document = doc([
   ]),
   callout(CalloutTone.note, [heading(3, 'Nested')], title: 'Heads up'),
   codeBlock('not counted at all'),
+  image('https://example.com/i.png', alt: 'CI', link: 'https://example.com'),
 ]);
 
 void main() {
@@ -42,7 +43,7 @@ void main() {
     expect((tasks.length, tasks.done, tasks.remaining), (3, 1, 2));
   });
 
-  test('should join a link across spans with different marks', () {
+  test('should list links of text, joined across marks, and of images', () {
     expect(_document.links, [
       LinkEntry(
         blockId: 'b1',
@@ -53,6 +54,11 @@ void main() {
         blockId: 'b1',
         text: 'API',
         url: Uri.parse('https://example.com/api'),
+      ),
+      LinkEntry(
+        blockId: 'b6',
+        text: 'CI',
+        url: Uri.parse('https://example.com'),
       ),
     ]);
   });

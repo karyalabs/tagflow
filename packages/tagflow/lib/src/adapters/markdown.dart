@@ -18,6 +18,10 @@ const _rawBlockTag = 'x-tagflow-raw-html-block';
 // and close it and the Markdown blocks between them.
 const _detailsTag = 'x-tagflow-details';
 
+// The box of a task with nothing after it. Its content is the source, for
+// where it turns out to be text.
+const _emptyTaskTag = 'x-tagflow-empty-task';
+
 /// Inline HTML tags read as marks. Any other inline tag is dropped and the
 /// text around it kept.
 const _htmlMarks = {
@@ -57,6 +61,8 @@ const _blockTags = {
   mathBlockTag,
 };
 
+const _headingLevels = {'h1': 1, 'h2': 2, 'h3': 3, 'h4': 4, 'h5': 5, 'h6': 6};
+
 const _tones = {
   'note': CalloutTone.note,
   'tip': CalloutTone.tip,
@@ -69,10 +75,13 @@ const _tones = {
 ///
 /// Supports headings, paragraphs, emphasis, strong, strikethrough, inline
 /// code, links and autolinks, hard line breaks, ordered and unordered
-/// lists, task lists, block quotes, GitHub alerts (as [CalloutBlock]s),
+/// lists, task lists (also a `- [ ]` that has no text and no space after it),
+/// block quotes, GitHub alerts (as [CalloutBlock]s),
 /// fenced and indented code, thematic breaks, images, tables and
-/// footnotes. An image inside a paragraph becomes its own [ImageBlock] and
-/// splits the paragraph around it.
+/// footnotes. An image inside a paragraph or heading becomes its own
+/// [ImageBlock] and splits the text around it, so the badges at the top of a
+/// README are one image each. An image inside a link has it as its
+/// [ImageBlock.link].
 ///
 /// Footnote references become superscript numbers, and the definitions an
 /// ordered list at the end of the document.
@@ -99,18 +108,20 @@ const _tones = {
 ///   Markdown between the opening and closing tags as its content;
 /// - inline `<b>`, `<i>`, `<u>`, `<s>`, `<sup>`, `<sub>`, `<kbd>` and their
 ///   synonyms become marks, `<br>` a line break, `<a href>` a link and
-///   `<img src>` an image, all under the policy;
+///   `<img src>` an image with its `width` and `height` in pixels, all under
+///   the policy;
 /// - the images in a block of other HTML, such as the
-///   `<p align="center"><img ...></p>` at the top of a README, are kept, and
-///   the rest of the block is dropped.
+///   `<p align="center"><a href="..."><img ...></a></p>` at the top of a
+///   README, are kept with their links, and the rest of the block is dropped.
 ///
 /// Other raw HTML is dropped, keeping the text between inline tags, or kept
 /// as a [ContentPolicy.placeholder] with source `html` for a block. A tag
 /// whose name is no HTML element, as in `List<int>`, is text.
 ///
 /// Every link and image URL goes through [policy]: a rejected link keeps its
-/// text, a rejected image becomes a placeholder or disappears. The policy's
-/// `maxDepth` and `maxBlocks` limits apply too.
+/// text or image, and a rejected image becomes a placeholder or disappears,
+/// except that in a heading its description stays. The policy's `maxDepth`
+/// and `maxBlocks` limits apply too.
 ///
 /// Ids are deterministic: the top-level block made from the n-th Markdown
 /// block is `b<n>`, and nested blocks extend their parent's id (`b2.0`,
@@ -194,6 +205,7 @@ md.Document _document({required bool math}) => md.Document(
     _CodeSpanSyntax(),
     _RawInlineHtmlSyntax(),
     _ImageSyntax(),
+    _EmptyTaskSyntax(),
   ],
   encodeHtml: false,
 );
@@ -346,32 +358,34 @@ final class _Builder {
   List<Block> block(md.Node node, String id, int depth) {
     if (node is! md.Element) return const [];
     final tag = node.tag;
-    if (tag == 'p') return _paragraph(node.children ?? const [], id, depth);
+    if (tag == 'p') return _textBlocks(node.children ?? const [], id, depth);
     if (tag == 'section') {
       // Footnote definitions: the section holds their ordered list.
       final list = node.children?.whereType<md.Element>().firstOrNull;
       return list == null ? const [] : block(list, id, depth);
     }
     if (tag == _rawBlockTag) {
-      final images = [
-        for (final tag in HtmlTag.allIn(node.attributes['html']!))
-          if (tag.name == 'img' && !tag.isClosing) _imageNode(tag),
-      ];
-      if (images.isNotEmpty) return _paragraph(images, id, depth);
+      final tags = HtmlTag.allIn(node.attributes['html']!);
+      if (tags.any((tag) => tag.name == 'img' && !tag.isClosing)) {
+        return _textBlocks(
+          [
+            for (final tag in tags)
+              if (tag.name == 'img' || tag.name == 'a') _rawInline(tag.source),
+          ],
+          id,
+          depth,
+        );
+      }
       if (!_admit(depth)) return _rejected(id, depth);
       final placeholder = policy.placeholder(id: id, source: 'html');
       return placeholder == null ? const [] : [placeholder];
     }
-    if (!_admit(depth)) return _rejected(id, depth);
     final children = node.children ?? const <md.Node>[];
+    if (_headingLevels[tag] case final level?) {
+      return _textBlocks(children, id, depth, headingLevel: level);
+    }
+    if (!_admit(depth)) return _rejected(id, depth);
     return switch (tag) {
-      'h1' || 'h2' || 'h3' || 'h4' || 'h5' || 'h6' => [
-        HeadingBlock(
-          id: id,
-          level: int.parse(tag.substring(1)),
-          spans: _spans(children),
-        ),
-      ],
       'ul' || 'ol' => [
         ListBlock(
           id: id,
@@ -404,18 +418,17 @@ final class _Builder {
   ListItem? _item(md.Element node, String id, int depth) {
     if (!_admit(depth)) return null;
     var children = node.children ?? const <md.Node>[];
-    bool? checked;
     final first = children.firstOrNull;
-    if (_isCheckbox(first)) {
-      checked = _checked(first! as md.Element);
+    var checked = _checkbox(first);
+    if (checked != null) {
       children = children.skip(1).toList();
     } else if (first is md.Element && first.tag == 'p') {
       // Loose task lists wrap the checkbox in the first paragraph.
       final inner = first.children ?? const <md.Node>[];
-      if (_isCheckbox(inner.firstOrNull)) {
-        checked = _checked(inner.first as md.Element);
+      checked = _checkbox(inner.firstOrNull);
+      if (checked != null) {
         children = [
-          md.Element('p', inner.skip(1).toList()),
+          if (inner.length > 1) md.Element('p', inner.skip(1).toList()),
           ...children.skip(1),
         ];
       }
@@ -502,7 +515,7 @@ final class _Builder {
     return [
       for (var c = 0; c < columns; c++)
         TableCell(
-          children: _paragraph(
+          children: _textBlocks(
             cells.elementAtOrNull(c)?.children ?? const [],
             '$id.$c',
             depth,
@@ -512,79 +525,110 @@ final class _Builder {
     ];
   }
 
-  /// A paragraph of [nodes], split around any images and display math in
-  /// it. The first piece takes [firstId], or [id] without one; later pieces
-  /// extend [id] (`$id.1`, `$id.2`, ...).
-  List<Block> _paragraph(
+  /// A paragraph of [nodes], or a heading with a [headingLevel], split around
+  /// any images and display math in it. The first piece takes [firstId], or
+  /// [id] without one; later pieces extend [id] (`$id.1`, `$id.2`, ...).
+  ///
+  /// In a heading, display math stays in the text, and so does the
+  /// description of an image that the policy rejects.
+  List<Block> _textBlocks(
     List<md.Node> nodes,
     String id,
     int depth, {
     String? firstId,
+    int? headingLevel,
   }) {
-    final pieces = <Object>[];
-    final spans = _SpanBuffer();
+    final pieces = <Block? Function(String id)>[];
+    final buffer = _SpanBuffer();
+    void addText(List<Span> spans) => pieces.add(
+      (id) => headingLevel == null
+          ? ParagraphBlock(id: id, spans: spans)
+          : HeadingBlock(id: id, level: headingLevel, spans: spans),
+    );
     void flush() {
-      final taken = spans.take();
+      final taken = buffer.take();
       if (taken.any((span) => span.text.trim().isNotEmpty)) {
-        pieces.add(_trim(taken));
+        addText(_trim(taken));
       }
     }
 
-    _inline(nodes, const {}, null, spans, (block) {
+    void addBlock(Block? Function(String id) build) {
       flush();
-      pieces.add(block);
-    });
+      pieces.add(build);
+    }
+
+    _inline(
+      nodes,
+      const {},
+      null,
+      buffer,
+      onImage: (node, link) {
+        final url = policy.image(node.attributes['src'] ?? '');
+        if (url == null && headingLevel != null) return false;
+        addBlock((id) => _image(node, url, link, id));
+        return true;
+      },
+      onMath: headingLevel == null
+          ? (tex) => addBlock((id) => MathBlock(id: id, tex: tex))
+          : null,
+    );
     flush();
+    if (pieces.isEmpty && headingLevel != null) addText(const []);
 
     final blocks = <Block>[];
-    for (final (index, piece) in pieces.indexed) {
+    for (final (index, build) in pieces.indexed) {
       final pieceId = index == 0 ? firstId ?? id : '$id.$index';
       if (!_admit(depth)) {
         blocks.addAll(_rejected(pieceId, depth));
-      } else if (piece is md.Element) {
-        final block = piece.tag == mathTag
-            ? MathBlock(id: pieceId, tex: piece.attributes[mathTex]!)
-            : _image(piece, pieceId);
-        if (block != null) blocks.add(block);
-      } else {
-        blocks.add(ParagraphBlock(id: pieceId, spans: piece as List<Span>));
+      } else if (build(pieceId) case final block?) {
+        blocks.add(block);
       }
     }
     return blocks;
   }
 
-  Block? _image(md.Element node, String id) {
-    final url = policy.image(node.attributes['src'] ?? '');
+  Block? _image(md.Element node, Uri? url, Uri? link, String id) {
     if (url == null) return policy.placeholder(id: id, source: 'image');
-    return ImageBlock(id: id, url: url, alt: node.attributes['alt'] ?? '');
+    return ImageBlock(
+      id: id,
+      url: url,
+      alt: node.attributes['alt'] ?? '',
+      link: link,
+      width: readPixels(node.attributes['width']),
+      height: readPixels(node.attributes['height']),
+    );
   }
 
   List<Span> _spans(List<md.Node> nodes) {
     final spans = _SpanBuffer();
-    _inline(nodes, const {}, null, spans, null);
+    _inline(nodes, const {}, null, spans);
     return _trim(spans.take());
   }
 
-  /// Adds the text of [nodes] to [out]. Images and display math go to
-  /// [onBlock]; when it is null they become their alt text and a span.
+  /// Adds the text of [nodes] to [out].
+  ///
+  /// Images and display math go to [onImage], with the link around them, and
+  /// [onMath]. An image is its alt text when [onImage] is null or returns
+  /// false, and display math is a span when [onMath] is null.
   void _inline(
     List<md.Node> nodes,
     Set<Mark> marks,
     Uri? link,
-    _SpanBuffer out,
-    void Function(md.Element block)? onBlock,
-  ) {
+    _SpanBuffer out, {
+    bool Function(md.Element image, Uri? link)? onImage,
+    void Function(String tex)? onMath,
+  }) {
     // Marks and a link opened by raw HTML tags among [nodes], which apply
-    // to the siblings up to the closing tag.
+    // to the siblings up to the closing tag. A link ends the one before it.
     final htmlMarks = <(String, Mark)>[];
-    final htmlLinks = <Uri?>[];
+    ({Uri? url})? htmlLink;
     var current = marks;
     var target = link;
     // Open raw `script` and `style` tags, whose content is never shown.
     var hidden = 0;
     void restyle() {
       current = {...marks, for (final (_, mark) in htmlMarks) mark};
-      target = htmlLinks.isEmpty ? link : htmlLinks.last;
+      target = htmlLink == null ? link : htmlLink.url;
     }
 
     void add(String text) {
@@ -592,9 +636,7 @@ final class _Builder {
     }
 
     void image(md.Element node) {
-      if (onBlock != null) {
-        onBlock(node);
-      } else {
+      if (onImage == null || !onImage(node, target)) {
         add(node.attributes['alt'] ?? '');
       }
     }
@@ -606,8 +648,14 @@ final class _Builder {
       }
       if (node is! md.Element) continue;
       final children = node.children ?? const <md.Node>[];
-      void nest(Set<Mark> extra, [Uri? to]) =>
-          _inline(children, {...current, ...extra}, to ?? target, out, onBlock);
+      void nest(Set<Mark> extra, [Uri? to]) => _inline(
+        children,
+        {...current, ...extra},
+        to ?? target,
+        out,
+        onImage: onImage,
+        onMath: onMath,
+      );
       final classes = node.attributes['class'] ?? '';
       switch (node.tag) {
         case 'br':
@@ -617,8 +665,8 @@ final class _Builder {
         case mathTag:
           final tex = node.attributes[mathTex]!;
           if (hidden > 0) break;
-          if (onBlock != null && node.attributes.containsKey(mathDisplay)) {
-            onBlock(node);
+          if (onMath != null && node.attributes.containsKey(mathDisplay)) {
+            onMath(tex);
           } else {
             // As in a code span, a line break in the source is a space.
             out.addMath(tex.replaceAll('\n', ' '), current, target);
@@ -642,11 +690,11 @@ final class _Builder {
             case 'img' when !closing:
               image(_imageNode(tag));
             case 'a' when closing:
-              if (htmlLinks.isNotEmpty) htmlLinks.removeLast();
+              htmlLink = null;
             case 'a':
               // A rejected link keeps its text.
               final href = tag.attributes['href'];
-              htmlLinks.add(href == null ? null : policy.link(href));
+              htmlLink = (url: href == null ? null : policy.link(href));
             case _ when _htmlMarks.containsKey(name):
               if (!closing) {
                 // Tags nobody closes must not slow down the rest.
@@ -660,7 +708,7 @@ final class _Builder {
           }
           restyle();
         case 'code':
-          _inline(children, {...current, Mark.code}, target, out, null);
+          _inline(children, {...current, Mark.code}, target, out);
         case 'strong':
           nest(const {Mark.strong});
         case 'em':
@@ -675,7 +723,6 @@ final class _Builder {
             {...current, Mark.superscript},
             null,
             out,
-            null,
           );
         case 'sup':
           nest(const {Mark.superscript});
@@ -735,6 +782,10 @@ final class _SpanBuffer {
   }
 }
 
+/// The inline tag that [html] is.
+md.Element _rawInline(String html) =>
+    md.Element.empty(_rawInlineTag)..attributes['html'] = html;
+
 /// The Markdown image that the `img` [tag] stands for.
 md.Element _imageNode(HtmlTag tag) =>
     md.Element.empty('img')..attributes.addAll(tag.attributes);
@@ -774,13 +825,13 @@ List<Span> _trim(List<Span> spans) {
 
 bool _isBlank(String char) => char == ' ' || char == '\t';
 
-bool _isCheckbox(md.Node? node) =>
-    node is md.Element &&
-    node.tag == 'input' &&
-    node.attributes['type'] == 'checkbox';
-
-bool _checked(md.Element checkbox) =>
-    checkbox.attributes.containsKey('checked');
+/// Whether the box [node] of a task is checked, or null when it is no box.
+bool? _checkbox(md.Node? node) => switch (node) {
+  md.Element(tag: 'input', attributes: {'type': 'checkbox'}) =>
+    node.attributes.containsKey('checked'),
+  md.Element(tag: _emptyTaskTag) => node.textContent != '[ ]',
+  _ => null,
+};
 
 ColumnAlignment _alignment(md.Element cell) {
   final align =
@@ -807,9 +858,30 @@ final class _RawInlineHtmlSyntax extends md.InlineHtmlSyntax {
 
   @override
   bool onMatch(md.InlineParser parser, Match match) {
-    parser.addNode(
-      md.Element.empty(_rawInlineTag)..attributes['html'] = match[0]!,
-    );
+    parser.addNode(_rawInline(match[0]!));
+    return true;
+  }
+}
+
+/// Reads `[ ]` or `[x]` on a line of its own at the start of a text, which
+/// is a task if the text starts a list item.
+///
+/// GitHub wants a space after the box, but editors strip it from a task that
+/// has no text yet.
+final class _EmptyTaskSyntax extends md.InlineSyntax {
+  _EmptyTaskSyntax() : super(r'\[[ xX]\](?=\n|$)', startCharacter: 0x5B);
+
+  @override
+  bool tryMatch(md.InlineParser parser, [int? startMatchPos]) =>
+      (startMatchPos ?? parser.pos) == 0 &&
+      // A definition of `[x]` makes it a link.
+      (parser.source.startsWith('[ ]') ||
+          !parser.document.linkReferences.containsKey('x')) &&
+      super.tryMatch(parser, startMatchPos);
+
+  @override
+  bool onMatch(md.InlineParser parser, Match match) {
+    parser.addNode(md.Element.text(_emptyTaskTag, match[0]!));
     return true;
   }
 }

@@ -629,8 +629,10 @@ void _scanMarkdown(_Sink sink, int start, int end, int fences) {
       sink.add(indent, lineEnd, TokenKind.punctuation);
     } else {
       final content = _marker(s, indent, lineEnd);
-      sink.add(indent, content, TokenKind.punctuation);
-      _scanInline(sink, content, lineEnd);
+      sink.add(indent, content, TokenKind.operator);
+      final text = _taskBox(s, indent, content, lineEnd);
+      sink.add(content, text, TokenKind.constant);
+      _scanInline(sink, text, lineEnd);
     }
     sink.add(lineEnd, next, TokenKind.plain);
     i = next;
@@ -695,30 +697,212 @@ int _marker(String s, int i, int end) {
   return j;
 }
 
-/// Inline code, link targets and emphasis markers in one line.
+/// The end of the box of a task, such as `[x]`, at [i], or [i] when there is
+/// none after the markers from [start].
+int _taskBox(String s, int start, int i, int end) {
+  var marker = i - 1;
+  while (marker > start && _isSpace(s.codeUnitAt(marker))) {
+    marker--;
+  }
+  final isBox =
+      marker >= start &&
+      s.codeUnitAt(marker) != 0x3E && // >
+      i + 3 <= end &&
+      s.codeUnitAt(i) == 0x5B &&
+      ' xX'.contains(s[i + 1]) &&
+      s.codeUnitAt(i + 2) == 0x5D &&
+      (i + 3 == end || _isSpace(s.codeUnitAt(i + 3)));
+  return isBox ? i + 3 : i;
+}
+
+/// Inline code, links, images and emphasis in one line.
 void _scanInline(_Sink sink, int start, int end) {
   final s = sink.source;
+  final line = _MarkdownLine(s, start, end);
+  // Where the open bold and link texts end.
+  var boldEnd = start;
+  var linkEnd = start;
   var i = start;
+  void take(int to, TokenKind kind) {
+    sink.add(i, to, kind);
+    i = to;
+  }
+
   while (i < end) {
-    final c = s.codeUnitAt(i);
-    if (c == 0x60) {
-      final close = _findInLine(s, 0x60, i + 1, end);
-      final j = close < end && s.codeUnitAt(close) == 0x60 ? close + 1 : i + 1;
-      sink.add(i, j, j > i + 1 ? TokenKind.string : TokenKind.plain);
-      i = j;
-    } else if (c == 0x5D && i + 1 < end && s.codeUnitAt(i + 1) == 0x28) {
-      final j = _findInLine(s, 0x29, i + 2, end);
-      sink
-        ..add(i, i + 2, TokenKind.punctuation)
-        ..add(i + 2, j, TokenKind.attribute);
-      i = j;
-    } else if (c == 0x2A || c == 0x7E || c == 0x5B || c == 0x5D || c == 0x29) {
-      sink.add(i, i + 1, TokenKind.punctuation);
-      i++;
+    if (line.code[i] case final close?) {
+      take(close, TokenKind.constant);
+    } else if (line.targets[i] case final close?) {
+      take(i + 1, TokenKind.punctuation);
+      take(close, TokenKind.attribute);
+    } else if (line.brackets[i] case final close?) {
+      if (close > linkEnd) linkEnd = close;
+      take(i + 1, TokenKind.punctuation);
+    } else if (line.delimiters[i] case (final length, final close)?) {
+      if (close > boldEnd) boldEnd = close;
+      take(i + length, TokenKind.operator);
     } else {
-      sink.add(i, i + 1, TokenKind.plain);
+      final isEscape = s.codeUnitAt(i) == 0x5C && i + 1 < end;
+      take(
+        isEscape ? i + 2 : i + 1,
+        i < boldEnd
+            ? TokenKind.heading
+            : i < linkEnd
+            ? TokenKind.string
+            : TokenKind.plain,
+      );
+    }
+  }
+}
+
+/// What the characters from [start] to [end], a line of Markdown, belong to.
+///
+/// Every map is by offset. The line is read once from each side, and what is
+/// open is on stacks, so a line of openers that nothing closes stays cheap.
+final class _MarkdownLine {
+  _MarkdownLine(this.s, this.start, this.end) {
+    _readCloses();
+    _readPairs();
+  }
+
+  final String s;
+  final int start;
+  final int end;
+
+  /// The code spans, with where they end.
+  final code = <int, int>{};
+
+  /// The parentheses, label or colon that a link target starts with, with
+  /// where the target ends.
+  final targets = <int, int>{};
+
+  /// The punctuation of links, with where the link text ends for a bracket
+  /// that opens one, and otherwise the offset itself.
+  final brackets = <int, int>{};
+
+  /// The delimiters of emphasis with their length, and where the bold text
+  /// ends for one that opens it, or otherwise the offset itself.
+  final delimiters = <int, (int, int)>{};
+
+  /// Where each parenthesis closes, and each run of backticks that another
+  /// one of its length follows.
+  final _closes = <int, int>{};
+
+  int _runEnd(int from) {
+    var i = from + 1;
+    while (i < end && s.codeUnitAt(i) == s.codeUnitAt(from)) {
       i++;
     }
+    return i;
+  }
+
+  void _readCloses() {
+    final parentheses = <int>[];
+    final ticks = <int, int>{};
+    for (var i = start; i < end; i++) {
+      switch (s.codeUnitAt(i)) {
+        case 0x28:
+          parentheses.add(i);
+        case 0x29 when parentheses.isNotEmpty:
+          _closes[parentheses.removeLast()] = i;
+        case 0x60:
+          final run = _runEnd(i);
+          final length = run - i;
+          if (ticks[length] case final open?) _closes[open] = i;
+          ticks[length] = i;
+          i = run - 1;
+      }
+    }
+  }
+
+  void _readPairs() {
+    final open = <int>[];
+    // The text that an open bracket is the label of.
+    final texts = <int, (int, int)>{};
+    final emphasis = <int, List<int>>{};
+    for (var i = start; i < end;) {
+      final c = s.codeUnitAt(i);
+      final next = i + 1 < end ? s.codeUnitAt(i + 1) : 0;
+      switch (c) {
+        case 0x5C: // \
+          i += 2;
+        case 0x60: // `
+          final run = _runEnd(i);
+          final close = _closes[i];
+          if (close != null) code[i] = close + run - i;
+          i = code[i] ?? run;
+        case 0x5B: // [
+          open.add(i++);
+        case 0x5D when open.isNotEmpty: // ]
+          final text = open.removeLast();
+          final target = i + 1;
+          final close = _closes[target];
+          if (texts[text] case (final from, final to)?) {
+            _link(from, to);
+            targets[text] = i;
+            brackets[i] = i;
+          } else if (next == 0x28 && close != null) {
+            _link(text, i);
+            targets[target] = close;
+            brackets[close] = close;
+            i = close;
+          } else if (next == 0x5B) {
+            texts[target] = (text, i);
+          } else if (next == 0x3A && text == start) {
+            _link(text, i);
+            targets[target] = end;
+            return;
+          }
+          i++;
+        case 0x2A || 0x5F || 0x7E: // * _ ~
+          final run = _runEnd(i);
+          _emphasis(i, run, emphasis);
+          i = run;
+        default:
+          i++;
+      }
+    }
+  }
+
+  /// Marks the brackets around a link text, and the `!` of an image.
+  void _link(int open, int close) {
+    if (open > start && s.codeUnitAt(open - 1) == 0x21) {
+      brackets[open - 1] = open - 1;
+    }
+    brackets[open] = close;
+    brackets[close] = close;
+  }
+
+  /// Matches the run of delimiters from [from] to [to] with the [open] ones:
+  /// single ones by their character, double ones by its negative.
+  void _emphasis(int from, int to, Map<int, List<int>> open) {
+    final char = s.codeUnitAt(from);
+    final before = from > start ? s.codeUnitAt(from - 1) : _space;
+    final after = to < end ? s.codeUnitAt(to) : _space;
+    final isTilde = char == 0x7E;
+    if (isTilde && to - from != 2) return;
+    final single = open[char] ??= [];
+    final double = open[-char] ??= [];
+    var at = from;
+    // An underscore inside a word is part of it.
+    if (!_isSpace(before) && (char != 0x5F || !_isWord(after))) {
+      while (at < to) {
+        final isDouble =
+            to - at > 1 &&
+            double.isNotEmpty &&
+            (single.isEmpty || double.last > single.last);
+        if (!isDouble && single.isEmpty) break;
+        final opener = (isDouble ? double : single).removeLast();
+        final length = isDouble ? 2 : 1;
+        delimiters[opener] = (length, isDouble && !isTilde ? at : opener);
+        delimiters[at] = (length, at);
+        at += length;
+      }
+    }
+    if (_isSpace(after) || char == 0x5F && _isWord(before)) return;
+    for (; to - at > 1; at += 2) {
+      double.add(at);
+    }
+    if (at < to) single.add(at);
   }
 }
 

@@ -100,10 +100,11 @@ final class LinkEntry {
     required this.url,
   });
 
-  /// The id of the block whose text holds the link.
+  /// The id of the block whose text holds the link, or of the linked image.
   final String blockId;
 
-  /// The link text, joined across spans with different marks.
+  /// The link text, joined across spans with different marks, or the
+  /// description of a linked image.
   final String text;
 
   /// The link target.
@@ -181,10 +182,14 @@ extension TagflowDocumentQueries on TagflowDocument {
   /// Every link in reading order.
   ///
   /// Neighboring spans with the same target are one link, so a link with a
-  /// bold word inside comes out once.
+  /// bold word inside comes out once. A linked image is a link of its own.
   List<LinkEntry> get links {
     final links = <LinkEntry>[];
     for (final block in allBlocks) {
+      if (block case ImageBlock(:final id, :final alt, :final link?)) {
+        links.add(LinkEntry(blockId: id, text: alt, url: link));
+        continue;
+      }
       Uri? url;
       final text = StringBuffer();
       void flush() {

@@ -1,4 +1,5 @@
 import 'package:meta/meta.dart';
+import 'package:tagflow/src/adapters/html_tag.dart';
 import 'package:tagflow/src/adapters/math.dart';
 import 'package:tagflow/src/model/blocks.dart';
 import 'package:tagflow/src/model/span.dart';
@@ -794,21 +795,51 @@ final _lineStart = RegExp(
   r'\d{1,9}[.)](?=[ \t]|$)|'
   '>|'
   r'\[!(?=(?:note|tip|important|warning|caution)\][ \t]*$)|'
-  r'\[(?=[ x]\][ \t])|'
+  r'\[(?=[ x]\](?:[ \t]|$))|'
   r'\[(?=(?:\\.|[^\[\]\\])*\]:)'
   ')',
   multiLine: true,
   caseSensitive: false,
 );
 
-/// The Markdown of [image].
+/// The Markdown of [image], in its link if it has one.
 @internal
-String writeImage(ImageBlock image) =>
-    (_Source()
-          ..markup('![')
-          ..literal(image.alt.replaceAll(lineEnd, ' '), inLink: true)
-          ..markup('](${_url(image.url)})'))
-        .escaped(InlinePlace.cell);
+String writeImage(ImageBlock image) {
+  final ImageBlock(:url, :alt, :link, :width, :height) = image;
+  final String text;
+  if (width == null && height == null) {
+    final source = _Source()..markup('![');
+    // A dollar would open math that ends in the text after the image.
+    for (final (index, part)
+        in alt.replaceAll(lineEnd, ' ').split(r'$').indexed) {
+      if (index > 0) source.markup(r'\$');
+      source.literal(part, inLink: true);
+    }
+    source.markup('](${_url(url)})');
+    text = source.escaped(InlinePlace.cell);
+  } else {
+    text = [
+      '<img src="${_attribute('$url')}" alt="${_attribute(alt)}"',
+      if (width != null) ' width="${writePixels(width)}"',
+      if (height != null) ' height="${writePixels(height)}"',
+      '>',
+    ].join();
+  }
+  return link == null ? text : '[$text](${_url(link)})';
+}
+
+/// [text] in the quotes of an attribute, with references for what ends the
+/// attribute or its line, and for what Markdown reads before it reads tags.
+String _attribute(String text) => text.replaceAllMapped(
+  RegExp(r'[&<>"|$`\n\r]'),
+  (match) => switch (match[0]!) {
+    '&' => '&amp;',
+    '<' => '&lt;',
+    '>' => '&gt;',
+    '"' => '&quot;',
+    final char => '&#${char.codeUnitAt(0)};',
+  },
+);
 
 /// The end of a line, in any of its forms.
 @internal

@@ -93,14 +93,15 @@ void main() {
         ],
       ),
       'inline images hoisted out of the paragraph': (
-        '<p>a <img src="https://a.dev/i.png" alt="i" width="20" height="10">'
-            ' b</p>',
+        '<p>a <a href="https://a.dev"><b><img src="https://a.dev/i.png" '
+            'alt="i" width="20" height="10"></b></a> b</p>',
         [
           p('b0', [Span('a')]),
           ImageBlock(
             id: 'b1',
             url: Uri.parse('https://a.dev/i.png'),
             alt: 'i',
+            link: url,
             width: 20,
             height: 10,
           ),

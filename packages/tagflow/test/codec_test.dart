@@ -46,7 +46,13 @@ void main() {
         children: [CodeBlock(id: 'code', text: 'x = 1', language: 'dart')],
       ),
       MathBlock(id: 'm', tex: r'\frac{a}{b}'),
-      ImageBlock(id: 'img', url: Uri.parse('https://e.com/a.png'), alt: 'A'),
+      ImageBlock(
+        id: 'img',
+        url: Uri.parse('https://e.com/a.png'),
+        alt: 'A',
+        link: Uri.parse('https://e.com'),
+        width: 20,
+      ),
       TableBlock(
         id: 't',
         columns: const [ColumnAlignment.start, ColumnAlignment.end],

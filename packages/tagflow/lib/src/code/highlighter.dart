@@ -22,10 +22,10 @@ enum TokenKind {
   variable,
 
   /// A built-in constant, such as `true`, `null` or an all-caps name, and
-  /// CSS keyword values.
+  /// CSS keyword values. In Markdown, inline code and the box of a task.
   constant,
 
-  /// A string or character literal.
+  /// A string or character literal, and the text of a link in Markdown.
   string,
 
   /// A number literal, and colors in CSS.
@@ -34,7 +34,8 @@ enum TokenKind {
   /// A comment.
   comment,
 
-  /// An operator, such as `=`, `+` or `=>`.
+  /// An operator, such as `=`, `+` or `=>`. In Markdown, the marker of a list
+  /// item or quote and the delimiters of emphasis.
   operator,
 
   /// Brackets, separators and other punctuation.
@@ -43,14 +44,15 @@ enum TokenKind {
   /// A markup tag name, or a CSS element selector.
   tag,
 
-  /// A markup attribute, an object key in JSON and YAML, or a CSS property.
+  /// A markup attribute, an object key in JSON and YAML, a CSS property, or
+  /// the target of a link in Markdown.
   attribute,
 
   /// An annotation, decorator, preprocessor line or other metadata, and the
   /// file and hunk headers of a diff.
   meta,
 
-  /// A heading, in Markdown.
+  /// A heading or bold text, in Markdown.
   heading,
 
   /// A line a diff adds.

@@ -227,8 +227,6 @@ final generatedBlockId = RegExp(r'^b\d+(\.\d+)*$');
 /// HTML whitespace (U+0009, U+000A, U+000C, U+000D and U+0020).
 final _whitespace = RegExp('[ \t\n\r\f]+');
 
-final _dimension = RegExp(r'^\s*(\d+(?:\.\d+)?)');
-
 // More digits than any limit on spans, and few enough to parse.
 final _digits = RegExp(r'^\s*\+?(\d{1,9})');
 
@@ -610,9 +608,9 @@ final class _Reader {
         children(_Style(style.marks, href == null ? null : policy.link(href)));
       case 'img':
         // Images are blocks in the model, so an inline image ends the
-        // paragraph around it, and an image inside a link loses the link.
+        // paragraph around it.
         text.flush();
-        _image(node, scope);
+        _image(node, scope, style.link);
       case 'p':
         text.flush();
         _inline(node, scope, style, next, _paragraphs(scope, node));
@@ -694,7 +692,7 @@ final class _Reader {
     text.flush();
   }
 
-  void _image(dom.Element element, _Scope scope) {
+  void _image(dom.Element element, _Scope scope, Uri? link) {
     final src = element.attributes['src'];
     final url = src == null ? null : policy.image(src);
     _add(scope, element, (id, _) {
@@ -703,8 +701,9 @@ final class _Reader {
         id: id,
         url: url,
         alt: element.attributes['alt'] ?? '',
-        width: _size(element.attributes['width']),
-        height: _size(element.attributes['height']),
+        link: link,
+        width: readPixels(element.attributes['width']),
+        height: readPixels(element.attributes['height']),
       );
     });
   }
@@ -1191,15 +1190,6 @@ String? _lang(dom.Element pre) {
     }
   }
   return null;
-}
-
-/// A `width` or `height` attribute in pixels. Percentages and other units
-/// are not modeled, so they read as unknown, as do sizes no image can have.
-double? _size(String? raw) {
-  if (raw == null || raw.trim().endsWith('%')) return null;
-  final match = _dimension.firstMatch(raw);
-  final size = match == null ? 0.0 : double.parse(match.group(1)!);
-  return size > 0 && size.isFinite ? size : null;
 }
 
 /// The `colspan` or `rowspan` attribute [name] of a table [cell].
