@@ -563,7 +563,8 @@ final class _Reader {
         ordered: element.localName == 'ol',
         // `reversed` and the `value` of an item are not modeled.
         start: int.tryParse(element.attributes['start']?.trim() ?? '') ?? 1,
-        items: inner.blocks.cast(),
+        // A placeholder for an item that is too deep can't be in a list.
+        items: [...inner.blocks.whereType<ListItem>()],
       );
     });
   }

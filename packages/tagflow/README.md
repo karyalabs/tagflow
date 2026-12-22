@@ -119,9 +119,33 @@ final preview = const PlainTextWriter().write(document);
 final withUrls = const PlainTextWriter(includeLinkUrls: true).write(document);
 ```
 
-`MarkdownStream` parses Markdown as it arrives, for example from a model. It
-re-parses only the open tail, so finished blocks keep their ids and never
-change.
+## Streaming an AI answer
+
+`MarkdownStream` builds a document from Markdown as it arrives, token by
+token.
+
+```dart
+final answer = MarkdownStream();
+answer.updates.listen((update) => send(TagflowJson.encodePatch(update.patch)));
+await answer.addStream(tokens); // closes the stream when the tokens end
+print(answer.document.blocks.length);
+```
+
+- **No flicker.** Readers never see raw Markdown that later turns into
+  formatting. `**bo` shows as bold and `` `cod `` as code, a link shows its
+  text until its target is complete, and what is still undecided, such as a
+  lone `- [` or a table header without its delimiter row, waits a moment.
+- **Finished blocks stay put.** Each update is one small patch. Blocks that
+  are done keep their ids and instances, so a renderer skips them.
+- **Steady cost.** Only the open block is parsed again, only the last item of
+  an open list, and nothing of an open code block, however long the answer
+  gets.
+- **Exact in the end.** After `close`, the document equals what
+  `MarkdownAdapter` makes of the full text. Footnotes and reference link
+  targets appear then, since their definitions usually come last.
+
+In Flutter, `TagflowStreamView` renders `answer.updates`. To measure on your
+machine, run `dart run benchmark/tagflow_benchmark.dart` in this package.
 
 ## JSON
 

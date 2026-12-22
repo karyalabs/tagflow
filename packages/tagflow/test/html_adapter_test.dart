@@ -350,6 +350,17 @@ void main() {
     expect(document.allBlocks.whereType<ParagraphBlock>(), isEmpty);
   });
 
+  test('should drop list items past the depth limit', () {
+    const policy = ContentPolicy(maxDepth: 1, keepPlaceholders: true);
+    final document = const HtmlAdapter().parse('<ul><li>a</li></ul>');
+    for (final blocks in [
+      const HtmlAdapter(policy: policy).parse('<ul><li>a</li></ul>').blocks,
+      policy.apply(document).blocks,
+    ]) {
+      expect((blocks.single as ListBlock).items, isEmpty);
+    }
+  });
+
   test('should stop at the block limit', () {
     final blocks = parse(
       '<p>a</p><p>b</p><p>c</p>',

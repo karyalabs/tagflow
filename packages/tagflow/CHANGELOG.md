@@ -39,7 +39,31 @@
 - `MarkdownWriter` writes disclosures as `<details>` and underline,
   superscript and subscript as `<u>`, `<sup>` and `<sub>`, so they round
   trip.
-- `MarkdownStream` holds back a trailing line with an unfinished HTML tag.
+- `MarkdownStream` never shows Markdown that is about to turn into
+  formatting. Unfinished bold, italics, strikethrough, code and code blocks
+  show formatted from the first character, a link shows its text while its
+  target arrives, a `<details>` summary shows as it arrives, and footnote
+  references show their number right away. Whatever is still undecided (a
+  lone `*`, a list or task marker, a table header, a bracket, a tag, `&am`,
+  math without its closing delimiter) is held back until it is clear. A
+  chunk may end inside a character or a `\r\n`.
+- `MarkdownStream` no longer slows down with the length of the answer.
+  Finished items of an open top-level list are parsed once, an open
+  top-level code block is not parsed at all, and an update no longer visits
+  the whole document. A 40 KB list went from 10 ms to about 0.1 ms per
+  token. `benchmark/tagflow_benchmark.dart` measures this.
+- `diffBlocks` moves as few blocks as possible and inserts neighbors with
+  one op, and applying a patch no longer indexes the new document until a
+  block is looked up.
+- `MarkdownWriter` keeps lists in a row apart, and writes bold or italic
+  bare URLs so that they read back.
+- Decoding JSON that nests more than 512 levels fails with a
+  `DecodeException` instead of overflowing the stack.
+- Fixed a crash of `MarkdownAdapter` on a `<details>` tag inside a
+  `<summary>`, and of `HtmlAdapter` and `ContentPolicy.apply` on list items
+  past the depth limit with `keepPlaceholders`. Placeholders for blocks that
+  are too deep now count toward `maxBlocks`, and text with thousands of
+  unclosed inline HTML tags parses in linear time.
 - `HtmlAdapter` reads inline `font-weight`, `font-style`,
   `text-decoration` and `vertical-align` styles as marks (including the
   `font-weight: normal` wrapper of a Google Docs paste), GitHub alert and

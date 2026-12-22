@@ -1,6 +1,7 @@
 import 'package:collection/collection.dart';
 import 'package:markdown/markdown.dart' as md;
 import 'package:meta/meta.dart';
+import 'package:tagflow/src/adapters/inline_memory.dart';
 import 'package:tagflow/src/model/blocks.dart';
 import 'package:tagflow/src/model/document.dart';
 import 'package:tagflow/src/model/span.dart';
@@ -122,17 +123,24 @@ final class MarkdownAdapter {
 /// blocks already used [usedBlocks] of the policy's block budget.
 ///
 /// Entry `i` holds the blocks for Markdown block `firstIndex + i`; it is
-/// empty when the policy dropped that block. Used by `MarkdownStream` to
-/// re-parse only the open tail of a stream.
+/// empty when the policy dropped that block. When [markdown] starts with a
+/// list, its items are numbered from [firstItem]. Used by `MarkdownStream` to
+/// re-parse only the open tail of a stream, with [memory] of what it read
+/// there before.
 @internal
 List<List<Block>> parseMarkdownBlocks(
   MarkdownAdapter adapter,
   String markdown, {
   int firstIndex = 0,
+  int firstItem = 0,
   int usedBlocks = 0,
+  InlineMemory? memory,
 }) {
-  final nodes = _document().parse(markdown);
-  final builder = _Builder(adapter.policy, usedBlocks);
+  final document = _document();
+  final nodes = (memory?.wrap(document) ?? document).parse(markdown);
+  final builder = _Builder(adapter.policy, usedBlocks)
+    ..openList = 'b$firstIndex'
+    ..firstItem = firstItem;
   return [
     for (final (index, group) in _foldDetails(_blockNodes(nodes)).indexed)
       List.unmodifiable([
@@ -194,6 +202,8 @@ List<List<md.Node>> _foldDetails(List<md.Node> nodes) {
     final html = (node as md.Element).attributes['html']!;
     var rest = 0;
     for (final token in _detailsToken.allMatches(html)) {
+      // A tag inside a summary is part of it.
+      if (token.start < rest) continue;
       addMarkdown(html.substring(rest, token.start));
       rest = token.end;
       if (token[1]!.isNotEmpty) {
@@ -249,6 +259,10 @@ final class _Builder {
   final ContentPolicy policy;
   int used;
 
+  /// The id of the list whose items are numbered from [firstItem].
+  String? openList;
+  int firstItem = 0;
+
   /// Whether a block at [depth] fits the policy limits. Counts it when so.
   bool _admit(int depth) {
     if (used >= policy.maxBlocks || depth > policy.maxDepth) return false;
@@ -259,7 +273,9 @@ final class _Builder {
   List<Block> _rejected(String id, int depth) {
     if (used >= policy.maxBlocks) return const [];
     final placeholder = policy.placeholder(id: id, source: 'depth');
-    return placeholder == null ? const [] : [placeholder];
+    if (placeholder == null) return const [];
+    used++;
+    return [placeholder];
   }
 
   List<Block> _children(List<md.Node> nodes, String id, int depth) => [
@@ -301,7 +317,11 @@ final class _Builder {
           items: [
             for (final (index, item)
                 in children.whereType<md.Element>().indexed)
-              ?_item(item, '$id.$index', depth + 1),
+              ?_item(
+                item,
+                '$id.${id == openList ? index + firstItem : index}',
+                depth + 1,
+              ),
           ],
         ),
       ],
@@ -556,7 +576,10 @@ final class _Builder {
               htmlLinks.add(href == null ? null : policy.link(href));
             case _ when _htmlMarks.containsKey(name):
               if (!closing) {
-                htmlMarks.add((name, _htmlMarks[name]!));
+                // Tags nobody closes must not slow down the rest.
+                if (htmlMarks.length < policy.maxDepth) {
+                  htmlMarks.add((name, _htmlMarks[name]!));
+                }
               } else if (htmlMarks.lastIndexWhere((open) => open.$1 == name)
                   case final index when index >= 0) {
                 htmlMarks.removeAt(index);

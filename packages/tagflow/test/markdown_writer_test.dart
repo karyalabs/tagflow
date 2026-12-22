@@ -22,6 +22,10 @@ void main() {
           '<details open>\n<summary>More *info*</summary>\n\n- a\n\n'
           '<details>\n<summary>Empty</summary>\n</details>\n\n</details>',
       'footnotes': 'See[^1].\n\n[^1]: The note.',
+      'lists in a row':
+          '- a\n\n* b\n\n+ c\n\n1. one[^1]\n   - d\n   * e\n\n'
+          '[^1]: The note.',
+      'bold bare URLs': '**https://x.io/a** *www.x.io* **me@x.io**',
     };
     for (final MapEntry(key: name, value: markdown) in samples.entries) {
       test('should round trip $name', () {

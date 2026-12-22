@@ -33,10 +33,27 @@ final class MarkdownWriter {
   }
 }
 
-String _blocks(List<Block> blocks) =>
-    [for (final block in blocks) _block(block)]
-        .where((text) => text.isNotEmpty)
-        .join('\n\n');
+String _blocks(List<Block> blocks) => _parts(blocks).join('\n\n');
+
+/// The Markdown of each of [blocks] that has any.
+List<String> _parts(List<Block> blocks) {
+  final written = <String>[];
+  // Two lists in a row would read as one, so every other one of them takes
+  // the other marker.
+  ListBlock? previous;
+  var alternate = false;
+  for (final block in blocks) {
+    final isNext = block is ListBlock && previous?.ordered == block.ordered;
+    alternate = isNext && !alternate;
+    final text = block is ListBlock
+        ? _list(block, alternate: alternate)
+        : _block(block);
+    if (text.isEmpty) continue;
+    written.add(text);
+    previous = block is ListBlock ? block : null;
+  }
+  return written;
+}
 
 String _block(Block block) => switch (block) {
   ParagraphBlock(:final spans) => _inline(spans),
@@ -59,16 +76,18 @@ String _block(Block block) => switch (block) {
   EmbedBlock(:final children) => _blocks(children),
 };
 
-String _list(ListBlock list) {
+String _list(ListBlock list, {bool alternate = false}) {
   // A list stays tight unless an item holds more than one text block.
   final loose = list.items.any(
     (item) => item.children.where((child) => child is! ListBlock).length > 1,
   );
+  final bullet = alternate ? '* ' : '- ';
+  final delimiter = alternate ? ')' : '.';
   final items = [
     for (final (index, item) in list.items.indexed)
       _item(
         item,
-        list.ordered ? '${list.start + index}. ' : '- ',
+        list.ordered ? '${list.start + index}$delimiter ' : bullet,
         loose: loose,
       ),
   ];
@@ -81,9 +100,7 @@ String _item(ListItem item, String marker, {required bool loose}) {
     false => '[ ] ',
     null => '',
   };
-  final parts = [for (final child in item.children) _block(child)]
-      .where((text) => text.isNotEmpty);
-  final body = parts.join(loose ? '\n\n' : '\n');
+  final body = _parts(item.children).join(loose ? '\n\n' : '\n');
   final pad = ' ' * marker.length;
   final lines = '$task$body'.split('\n');
   return [
@@ -232,13 +249,23 @@ String _inline(List<Span> spans, {bool breaks = true}) {
     out.write(
       span.marks.contains(Mark.code)
           ? _codeSpan(core.replaceAll('\n', ' '))
-          : lines(_escape(core)),
+          : _bareUrls(span, lines(_escape(core))),
     );
   }
   closeTo(0);
   out.write(pending);
   return _escapeLineStarts(out.toString()).trim();
 }
+
+/// The [written] text of [span], with bare URLs escaped where the delimiters
+/// of its marks would become part of them.
+String _bareUrls(Span span, String written) =>
+    span.link == null || span.marks.isEmpty
+    ? written
+    : written.replaceAllMapped(_urlMark, (match) => '\\${match[0]}');
+
+// The character that makes text a URL or an email address.
+final _urlMark = RegExp(r'(?<=\w):(?=//)|(?<=www)\.|(?<=\w)@(?=\w)');
 
 String _codeSpan(String text) {
   final longest = RegExp('`+')

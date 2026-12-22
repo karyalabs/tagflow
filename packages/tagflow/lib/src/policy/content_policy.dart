@@ -133,7 +133,10 @@ final class _Sanitizer {
       if (budget == 0) break;
       if (depth > policy.maxDepth) {
         final stub = policy.placeholder(id: block.id, source: 'depth');
-        if (stub != null) kept.add(stub);
+        if (stub != null) {
+          kept.add(stub);
+          budget--;
+        }
         continue;
       }
       budget--;
@@ -163,7 +166,10 @@ final class _Sanitizer {
         level: level,
         spans: spans(block.spans),
       ),
-      ListBlock() => block.withChildren(inner(block.items)),
+      // A placeholder for an item that is too deep can't be in a list.
+      ListBlock() => block.withChildren([
+        ...inner(block.items).whereType<ListItem>(),
+      ]),
       ListItem() => block.withChildren(inner(block.children)),
       QuoteBlock() => block.withChildren(inner(block.children)),
       CalloutBlock(:final id, :final tone) => CalloutBlock(

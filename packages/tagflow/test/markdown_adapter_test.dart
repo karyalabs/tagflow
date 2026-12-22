@@ -298,6 +298,11 @@ void main() {
     test('should parse $name', () => expect(parse(markdown), expected));
   }
 
+  test('should read a details tag inside a summary as part of it', () {
+    final blocks = parse('<details><summary>a<details>b</summary>');
+    expect(plainText((blocks.single as DisclosureBlock).summary), 'ab');
+  });
+
   test('should keep the text of a rejected javascript: link', () {
     expect(parse('[click](javascript:alert(1)) me'), [
       ParagraphBlock(id: 'b0', spans: [Span('click me')]),
@@ -324,5 +329,12 @@ void main() {
       parse('a\n\nb\n\nc', const ContentPolicy(maxBlocks: 2)),
       hasLength(2),
     );
+    // Placeholders for blocks that are too deep count as well.
+    const small = ContentPolicy(
+      maxDepth: 1,
+      maxBlocks: 3,
+      keepPlaceholders: true,
+    );
+    expect(parse('> a\n>\n> b\n>\n> c', small).single.children, hasLength(2));
   });
 }

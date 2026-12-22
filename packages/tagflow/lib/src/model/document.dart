@@ -15,13 +15,22 @@ final class TagflowDocument {
   /// Creates a document of [blocks] at [revision].
   ///
   /// Throws an [ArgumentError] when two blocks share an id.
-  TagflowDocument({required List<Block> blocks, int revision = 0})
-    : this._(List.unmodifiable(blocks), revision);
-
-  TagflowDocument._(this.blocks, this.revision)
-    : _index = _indexBlocks(blocks) {
+  TagflowDocument({required List<Block> blocks, this.revision = 0})
+    : blocks = List.unmodifiable(blocks) {
     RangeError.checkNotNegative(revision, 'revision');
+    // Building the index is what finds a duplicate id.
+    // ignore: unnecessary_statements, reading a late field builds it
+    _index;
   }
+
+  /// Creates a document of [blocks] whose ids are known to be unique, and
+  /// indexes them only when a block is looked up.
+  ///
+  /// A document that changes with every token cannot afford to visit every
+  /// block each time.
+  @internal
+  TagflowDocument.trusted({required List<Block> blocks, required this.revision})
+    : blocks = List.unmodifiable(blocks);
 
   /// An empty document at revision 0.
   factory TagflowDocument.empty() => TagflowDocument(blocks: const []);
@@ -32,7 +41,7 @@ final class TagflowDocument {
   /// The revision of this document. One accepted patch advances it by one.
   final int revision;
 
-  final Map<String, _Entry> _index;
+  late final Map<String, _Entry> _index = _indexBlocks(blocks);
 
   /// Whether a block with [id] is anywhere in this document.
   bool contains(String id) => _index.containsKey(id);
@@ -75,7 +84,11 @@ final class TagflowDocument {
     final result = blockTree.apply(blocks, patch.ops);
     return switch (result.code) {
       ResultCode.changed => Result.changed(
-        TagflowDocument(blocks: result.value!, revision: patch.revision),
+        // The patch already checked that ids are unique.
+        TagflowDocument.trusted(
+          blocks: result.value!,
+          revision: patch.revision,
+        ),
       ),
       ResultCode.unchanged => Result.unchanged(this),
       final code => Result.rejected(code, result.message),

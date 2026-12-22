@@ -129,6 +129,7 @@ void main() {
       ('removed and inserted first', [a, b], [c, b]),
       ('reordered', [a, b, c], [c, a, b]),
       ('emptied', [a, b], <Block>[]),
+      ('all at once', [a, b, c], [c, _p('d'), _p('e'), _p('a', 'a2'), _p('f')]),
     ]) {
       test(name, () {
         final document = TagflowDocument(blocks: before);
@@ -139,5 +140,14 @@ void main() {
         expect(result.value!.blocks, after);
       });
     }
+  });
+
+  test('should diff into as few moves and inserts as possible', () {
+    final blocks = [for (var i = 0; i < 6; i++) _p('$i')];
+    List<Object?> kinds(List<Block> next) => [
+      for (final op in diffBlocks(blocks, next)) op.toJson((_) => null)['op'],
+    ];
+    expect(kinds([...blocks.skip(1), blocks.first]), ['move']);
+    expect(kinds([...blocks, _p('x'), _p('y')]), ['insert']);
   });
 }
