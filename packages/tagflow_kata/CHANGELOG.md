@@ -13,6 +13,12 @@
   enters.
 - Tapping a task item, or activating its checkbox with a screen reader,
   sends the same `ChangeDocument` as Enter (`DocumentReader.toggleTask`).
+- `TagflowReaderView` outlines the target the cursor is on, not only its
+  block, and hides both while something inside the document has the focus.
+  Keys go there then, and chords such as Alt and Left to the app.
+- A linked image is a unit with a link target. `LinkTarget` says which link
+  of which block it is.
+- Without `onAction`, a copy target copies to the clipboard.
 - `TagflowReaderView` scrolls only as far as the active block needs, instead
   of moving it to the top, and draws the outline just outside the block.
 

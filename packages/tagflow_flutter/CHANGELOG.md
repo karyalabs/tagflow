@@ -33,12 +33,25 @@
 - Images scale down to the available width, keep their aspect ratio, and
   show a muted box with their alt text while they load or if they fail.
   `onImage` on the views reports taps, and `TagflowScope.imageResolver`
-  loads them through an app's own cache, assets or files.
+  loads them through an app's own cache, assets or files. An image with an
+  `ImageBlock.link` opens it, and one with a size takes that size.
 - Wide tables scroll sideways instead of squeezing their cells, header
   cells are bold and have the column header role, and cell text follows
   its column's alignment.
-- `TagflowStreamView` fades in blocks that an update adds, unless the
-  platform asks for reduced motion.
+- `TagflowStreamView.markdown` shows a `MarkdownStream`, with what it has
+  read before the view was built. `TagflowStreamView` fades in blocks that
+  an update adds, unless the platform asks for reduced motion.
+- Links, tasks, summaries, images and Copy buttons take the keyboard focus
+  and show an outline. Focusing a link in a long paragraph scrolls to the
+  link.
+- `TagflowHighlight` puts that outline on one link or control, for a cursor
+  that moves without the focus.
+- Selected text is copied with a line break between blocks and a tab between
+  table cells, and list markers and checkboxes come with it.
+  `TagflowSelectable` gives any widget the text it copies as.
+- Without a theme, a view is dark or light as the text around it is, not as
+  the platform is.
+- Text is bold when the platform asks for bold text.
 - A block rebuilds only when it or the view's settings change, so an update
   to a long or streaming document costs only the blocks it touches.
 - Headings have more space above them (`TagflowTheme.headingSpacing`),

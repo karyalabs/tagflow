@@ -31,8 +31,9 @@ Content inside a closed disclosure is unreachable until it opens.
 
 In Flutter, `TagflowReaderView` shows the reader's document and drives it
 from the keyboard: up and down move between blocks, left and right between
-a block's stops, Enter or Space activates. The active block is outlined and
-scrolled into view, and each move is announced.
+a block's stops, Enter or Space activates. The active block and the target
+in it are outlined and scrolled into view, and each move is announced. Tab
+still goes to the links and buttons themselves.
 
 ```dart
 TagflowReaderView(

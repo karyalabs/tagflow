@@ -39,6 +39,7 @@ dart pub get
 dart run melos bootstrap
 dart run melos run validate        # analyze + format check + tests (what CI runs)
 dart run melos run goldens:update  # regenerate baselines (Linux, Flutter from .fvmrc)
+dart run tool/check_readme_snippets.dart  # after changing a README or a public API
 ```
 
 `dart run melos run validate` must pass before a PR is ready.
@@ -70,6 +71,8 @@ dart run melos run goldens:update  # regenerate baselines (Linux, Flutter from .
   extensions, then built-ins, then the fallback. Builders render children
   through `TagflowBlockContext.render` so precedence holds at every depth.
   Every block is keyed by its id. Semantics are part of each built-in.
+  What people select, focus or hover goes through `TagflowSelectable`,
+  `LinkedText` and `Control`, so copying and the keyboard work everywhere.
   App-wide settings (theme, registry, highlighter, image resolver, strings)
   live on `TagflowScope`; what differs per view (callbacks) stays on the
   view. A block is rebuilt only when it or its `ViewScope` changes, so
@@ -82,6 +85,9 @@ dart run melos run goldens:update  # regenerate baselines (Linux, Flutter from .
   (`changed`, `stale`, `unknown`, `invalid`) and applies all or nothing.
   `MarkdownStream` publishes one patch per update, parses only the open end
   of the text, and ends equal to `MarkdownAdapter().parse(text)`.
+- **Files** (`MarkdownFile`). A Markdown text with its document. An edit
+  rewrites only the source of what changed and is checked by parsing the
+  result. `MarkdownWriter` writes a whole document anew.
 - **Shared types.** Envelopes, revisions, result codes, decode errors and
   tree patches come from `kiso`; do not add local copies.
 - **Dependencies on sibling repos.** During development, kiso (and later

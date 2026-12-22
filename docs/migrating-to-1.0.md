@@ -472,7 +472,7 @@ final registry = const TagflowRegistry().override<ImageBlock>(
 | `selectable: TagflowSelectableOptions(enabled: true)` | `SelectionArea` around the view |
 | `imageLoadingBuilder`, `imageErrorBuilder` | none needed: 0.0.x never called them, and 1.0 shows a box with the alt text. Use `override<ImageBlock>` for your own |
 | `maxImageWidth`, `maxImageHeight` | `override<ImageBlock>` |
-| `enableImageCache` | `TagflowScope(imageResolver: ...)`, for example with `CachedNetworkImageProvider` |
+| `enableImageCache` | `TagflowScope(imageResolver: ...)`, for example `(image) => CachedNetworkImageProvider('${image.url}')` in a function that stays the same between builds |
 | `renderBoundary` | cut the string before you parse it |
 | `errorBuilder`, `loadingBuilder` | none: parsing HTML is synchronous and does not fail |
 | `debug` | none: print `TagflowJson.encodeDocument(document)` |
@@ -696,15 +696,13 @@ final stream = MarkdownStream();
 ```
 
 ```dart
-TagflowStreamView(updates: stream.updates, initial: stream.document)
+TagflowStreamView.markdown(stream)
 ```
 
-Always pass `initial`. `updates` does not replay, so a view that is built late,
-or scrolled back into a list after the answer ended, is empty without it.
-
-If you swap in a new stream, for example to ask again, also pass
-`key: ObjectKey(stream)`. Without a new key the view keeps showing the old
-answer until the new one changes.
+It shows what the stream has read so far, so a view that is built late, or
+scrolled back into a list after the answer ended, has all of it. Pass another
+stream to show another answer. For any other stream of updates, use
+`TagflowStreamView(updates: ..., initial: ...)`.
 
 `MarkdownStream` is not a `ChangeNotifier`. Where you used `ListenableBuilder`,
 use a `StreamBuilder` on `stream.updates`.
@@ -738,6 +736,9 @@ if (result.isChanged) document = result.value!;
 `edit` throws when it names a missing block, as `applyPatch` did. `apply` does
 not throw. It returns a result, and a patch made for another revision comes
 back as `stale`. The beta left that check to you.
+
+To save an edit in the Markdown file it came from, use a `MarkdownFile`: it
+changes the lines you edited and leaves the rest of the file as it is.
 
 ### Native JSON
 
@@ -916,6 +917,11 @@ These compile and run, so look for them.
   block is used; the `id` of a `<div>` or `<section>` around blocks is lost.
   `data-tagflow-id` is not read. A duplicate id quietly becomes a generated one,
   where the beta threw. Check anything that stored an id.
+- **Selected text is copied line by line**, with list markers, and an image
+  adds nothing to it. Wrap one in a `TagflowSelectable` from
+  `override<ImageBlock>` to have its alt text copied.
+- **Without a theme, a view follows the text around it** to be dark or light,
+  not the platform's brightness.
 - **`onCopyCode` replaces the copy.** The beta called `onCopy` after it wrote
   to the clipboard. Now your callback has to write to it.
 - **The depth limit is 64 blocks**, where it was 128 elements.
@@ -933,7 +939,6 @@ that says what you use it for.
 - Metadata on blocks or documents. Only an `EmbedBlock` carries your data.
 - Raw HTML blocks inside Markdown, whether adapted or shown as text, except
   for their images.
-- Choosing what text an image adds to a selection.
 - A widget-level `errorBuilder`.
 - Old JSON: there is no converter for the beta format.
 - `package:tagflow/legacy.dart`, and running old converters next to the new

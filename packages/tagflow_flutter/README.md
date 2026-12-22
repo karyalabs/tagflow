@@ -29,10 +29,13 @@ optional, and scopes nest:
 TagflowScope(
   theme: TagflowTheme.from(palette: TagflowPalette.dark),
   registry: tagflowMath, // typeset math, from package:tagflow_math
-  imageResolver: (url) => CachedNetworkImageProvider('$url'),
+  imageResolver: loadImage,
   strings: const MyTranslations(),
   child: const MyApp(),
 )
+
+ImageProvider loadImage(ImageBlock image) =>
+    CachedNetworkImageProvider('${image.url}');
 ```
 
 What differs from view to view stays on the view: `onLink`, `onTask`,
@@ -53,8 +56,8 @@ TagflowTheme.from(
 
 Every token is also a plain field, so `copyWith` changes any one of them.
 The package depends on no design system: it uses the widgets library alone,
-and without a theme it follows the ambient `DefaultTextStyle` and the
-platform's brightness.
+and without a theme it follows the ambient `DefaultTextStyle`, in dark or
+light colors as the color of that text asks for.
 
 ## Change what renders
 
@@ -76,20 +79,23 @@ final registry = const TagflowRegistry()
 ```
 
 Build on the default instead of starting over: `context.builtIn(block)`
-renders it, and `TagflowCodeBlock` and `TagflowDisclosure` are public.
+renders it, and `TagflowCodeBlock` and `TagflowDisclosure` are public. A
+link stays a link whatever an `overrideSpans` builder makes of it.
 
 ## Stream an answer
 
 ```dart
 final stream = MarkdownStream();
-answer.listen(stream.add, onDone: stream.close);
+tokens.listen(stream.add, onDone: stream.close);
 
-TagflowStreamView(updates: stream.updates)
+TagflowStreamView.markdown(stream)
 ```
 
 Text shows formatted from its first character, new blocks fade in (unless
 the platform asks for reduced motion), and an update rebuilds only the
-blocks it touches.
+blocks it touches. Another `MarkdownStream` in the same place starts over.
+For an answer that arrives as patches from a server, give the view any
+stream of `DocumentUpdate`s instead: `TagflowStreamView(updates: updates)`.
 
 ## Long documents
 
@@ -116,6 +122,13 @@ CustomScrollView(
   are too wide.
 - **Images** scale to fit, keep their aspect ratio, and show their alt text
   while loading.
+- **Selection** copies blocks on lines of their own, and tables in a form
+  that spreadsheets take. Put a `SelectionArea` around the view, or set
+  `selectable`. `TagflowSelectable` gives a widget of your own, such as a
+  chip or a chart, the text it copies as.
+- **Keyboard** focus reaches every link, task, summary, image and Copy
+  button with Tab, with a visible outline. `TagflowHighlight` shows that
+  outline for a cursor of your own.
 - **Tasks** can be checked: `onTask` reports the item, and
   `document.edit((e) => e.toggleTask(item.id))` makes the change.
 - **State** such as an open disclosure survives updates, since every block

@@ -44,6 +44,8 @@ TagflowMath(r'x = \frac{-b \pm \sqrt{b^2 - 4ac}}{2a}', display: true)
 - **Accessible.** Screen readers hear "x squared plus y squared" or "sum from
   i equals 1 to n of x sub i". The words are English; pass `semanticsLabel`
   for your own.
+- **Copies as TeX.** In a selection, a formula is `$x^2$` or `$$x^2$$` on
+  the clipboard.
 - **Never throws.** What cannot be read is shown as it was written, next to
   the parts that can. Half a formula from a streamed answer renders as far as
   it goes. Reading time grows with the length of the source, and nesting
@@ -71,7 +73,7 @@ TagflowMath(r'x = \frac{-b \pm \sqrt{b^2 - 4ac}}{2a}', display: true)
 Not supported: macros (`\newcommand`, `\def`), chemistry (`\ce`), units
 (`\SI`), `\colorbox`, `\genfrac`, `\sideset`, `\rule`, `\intertext`,
 commutative diagrams, automatic equation numbers, and links (`\href` shows
-its text). Formulas cannot be selected as text.
+its text). A formula is selected as a whole.
 
 It differs from LaTeX in ways that suit text from a model:
 
