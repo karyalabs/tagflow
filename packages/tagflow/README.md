@@ -181,3 +181,25 @@ final next = document.apply(patch).value!;
 
 Inserts return the new id, `replace` keeps the replaced block's id, and the
 result is an ordinary `DocumentPatch` to apply or send.
+
+## Syntax highlighting
+
+`package:tagflow/code.dart` splits code into typed tokens, in pure Dart, so
+a renderer can color it. `tagflow_flutter` uses it for every code block.
+
+```dart
+import 'package:tagflow/code.dart';
+
+const highlighter = BuiltInHighlighter();
+for (final token in highlighter.highlight(source, language: 'dart')) {
+  print('${token.kind.name}: ${token.text}');
+}
+```
+
+`BuiltInHighlighter` reads Dart, JavaScript and TypeScript, Python, JSON,
+YAML, shell, Swift, Kotlin, Java, C and C++, C#, Go, Rust, HTML and XML,
+CSS, SQL, Markdown and diffs. Names and aliases (`ts`, `sh`, `yml`,
+`language-py`) match case-insensitively. It runs in linear time, never
+throws, and its tokens always join back to the input; code in a language
+it does not know comes back as one plain token. Implement `Highlighter` to
+plug in your own.

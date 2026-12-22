@@ -1,5 +1,6 @@
 import 'package:flutter/widgets.dart';
-import 'package:tagflow/tagflow.dart' show ListItem, TagflowDocument;
+import 'package:tagflow/code.dart' show BuiltInHighlighter, Highlighter;
+import 'package:tagflow/tagflow.dart' show CodeBlock, ListItem, TagflowDocument;
 import 'package:tagflow_flutter/src/block_context.dart';
 import 'package:tagflow_flutter/src/registry.dart';
 import 'package:tagflow_flutter/src/theme.dart';
@@ -21,6 +22,8 @@ class TagflowView extends StatelessWidget {
     this.onLink,
     this.onTask,
     this.selectable = false,
+    this.highlighter = const BuiltInHighlighter(),
+    this.onCopyCode,
     super.key,
   });
 
@@ -50,6 +53,19 @@ class TagflowView extends StatelessWidget {
   /// wants a toolbar wraps the view in its own selection area instead.
   final bool selectable;
 
+  /// Highlights code blocks, with colors from [TagflowTheme.codeTheme].
+  ///
+  /// Defaults to the [BuiltInHighlighter] from `package:tagflow/code.dart`;
+  /// pass another [Highlighter] to plug in your own, or null to show code
+  /// unhighlighted.
+  final Highlighter? highlighter;
+
+  /// Called with a code block whose copy button the reader activates.
+  ///
+  /// When null, the button copies the code to the clipboard. Set it to
+  /// copy another way or to also confirm the copy in the app.
+  final ValueChanged<CodeBlock>? onCopyCode;
+
   @override
   Widget build(BuildContext context) {
     final scope = ViewScope(
@@ -57,6 +73,8 @@ class TagflowView extends StatelessWidget {
       theme: theme ?? TagflowTheme.of(context),
       onLink: onLink,
       onTask: onTask,
+      highlighter: highlighter,
+      onCopyCode: onCopyCode,
     );
     final content = rootContext(context, scope).renderAll(document.blocks);
     return selectable

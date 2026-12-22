@@ -15,6 +15,10 @@
   `insertAfter`, `insertBefore`, `append`, `prepend`, `replace`, `remove`,
   `move`, `toggleTask`, `setTask` and `setText`. Inserted drafts get fresh
   ids that never collide.
+- `package:tagflow/code.dart`: syntax highlighting in pure Dart.
+  `Highlighter` splits code into `CodeToken`s of a `TokenKind`, and
+  `BuiltInHighlighter` reads about twenty common languages in linear time
+  without throwing.
 - `MarkdownWriter` writes a document as Markdown that `MarkdownAdapter`
   reads back to the same blocks.
 - `HtmlWriter` (in `package:tagflow/html.dart`) writes a document as

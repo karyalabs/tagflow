@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- Code blocks are syntax highlighted and have a header with their
+  language and a Copy button (a screen reader button labelled "Copy
+  code"). `TagflowView.highlighter` picks the highlighter (the built-in
+  one by default, null for none), `TagflowView.onCopyCode` replaces the
+  clipboard copy, and `TagflowTheme.codeTheme` (a `TagflowCodeTheme`)
+  colors each `TokenKind`, with light and dark GitHub palettes.
+  `TagflowCodeBlock` is public for registry overrides, and
+  `TagflowBlockContext` exposes `highlighter` and `onCopyCode`.
 - **Breaking:** no design system dependency. tagflow_flutter now uses only
   `package:flutter/widgets.dart`, so apps built without Material (such as
   Canvas) no longer pull it in.

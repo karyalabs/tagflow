@@ -1,5 +1,7 @@
 import 'package:flutter/widgets.dart';
-import 'package:tagflow/tagflow.dart' show DocumentUpdate, TagflowDocument;
+import 'package:tagflow/code.dart' show BuiltInHighlighter, Highlighter;
+import 'package:tagflow/tagflow.dart'
+    show CodeBlock, DocumentUpdate, TagflowDocument;
 import 'package:tagflow_flutter/src/registry.dart';
 import 'package:tagflow_flutter/src/theme.dart';
 import 'package:tagflow_flutter/src/view.dart';
@@ -26,6 +28,8 @@ class TagflowStreamView extends StatelessWidget {
     this.theme,
     this.onLink,
     this.selectable = false,
+    this.highlighter = const BuiltInHighlighter(),
+    this.onCopyCode,
     super.key,
   });
 
@@ -47,6 +51,12 @@ class TagflowStreamView extends StatelessWidget {
   /// See [TagflowView.selectable].
   final bool selectable;
 
+  /// See [TagflowView.highlighter].
+  final Highlighter? highlighter;
+
+  /// See [TagflowView.onCopyCode].
+  final ValueChanged<CodeBlock>? onCopyCode;
+
   @override
   Widget build(BuildContext context) => StreamBuilder<DocumentUpdate>(
     stream: updates,
@@ -56,6 +66,8 @@ class TagflowStreamView extends StatelessWidget {
       theme: theme,
       onLink: onLink,
       selectable: selectable,
+      highlighter: highlighter,
+      onCopyCode: onCopyCode,
     ),
   );
 }

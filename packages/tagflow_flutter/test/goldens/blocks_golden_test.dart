@@ -88,7 +88,11 @@ final _document = TagflowDocument(
         ParagraphBlock(id: 'd.p', spans: [Span('Hidden content')]),
       ],
     ),
-    CodeBlock(id: 'code', text: 'void main() {\n  print("hi");\n}'),
+    CodeBlock(
+      id: 'code',
+      text: 'void main() {\n  print("hi"); // 1\n}',
+      language: 'dart',
+    ),
     ImageBlock(id: 'img', url: Uri.parse('https://x.test/a.png'), alt: 'Alt'),
     DividerBlock(id: 'hr'),
     TableBlock(

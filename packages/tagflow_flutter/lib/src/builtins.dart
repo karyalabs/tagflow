@@ -2,6 +2,7 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/widgets.dart' hide TableCell;
 import 'package:tagflow/tagflow.dart';
 import 'package:tagflow_flutter/src/block_context.dart';
+import 'package:tagflow_flutter/src/code_block.dart';
 
 /// Builds the built-in widget for [block].
 ///
@@ -36,7 +37,7 @@ Widget buildBuiltIn(TagflowBlockContext context, Block block) {
         initiallyExpanded: initiallyExpanded,
         child: context.renderAll(children),
       ),
-    CodeBlock(:final text) => _code(context, text),
+    CodeBlock() => _code(context, block),
     ImageBlock() => _image(context, block),
     DividerBlock() => ExcludeSemantics(
       child: Container(
@@ -168,25 +169,14 @@ Widget _callout(TagflowBlockContext context, CalloutBlock callout) {
   );
 }
 
-Widget _code(TagflowBlockContext context, String text) {
-  final theme = context.theme;
-  final style = theme.codeBlockStyle;
-  final scaler = MediaQuery.textScalerOf(context.buildContext);
-  return DecoratedBox(
-    decoration: BoxDecoration(
-      color: theme.codeBlockBackground,
-      borderRadius: BorderRadius.circular(6),
-    ),
-    child: SingleChildScrollView(
-      scrollDirection: Axis.horizontal,
-      padding: const EdgeInsets.all(12),
-      child: Text(
-        text,
-        softWrap: false,
-        textScaler: TextScaler.noScaling,
-        style: style.copyWith(fontSize: scaler.scale(style.fontSize ?? 14)),
-      ),
-    ),
+Widget _code(TagflowBlockContext context, CodeBlock code) {
+  final onCopyCode = context.onCopyCode;
+  return TagflowCodeBlock(
+    code: code.text,
+    language: code.language,
+    highlighter: context.highlighter,
+    theme: context.theme,
+    onCopy: onCopyCode == null ? null : () => onCopyCode(code),
   );
 }
 
