@@ -91,20 +91,21 @@ final class PlainTextWriter {
   String _list(ListBlock list) => [
     for (final (index, item) in list.items.indexed)
       _indent(
+        list.ordered ? '${list.start + index}. ' : '- ',
         [
-          if (list.ordered) '${list.start + index}. ' else '- ',
           switch (item.checked) {
             true => '[x] ',
             false => '[ ] ',
             null => '',
           },
+          _block(item),
         ].join(),
-        _block(item),
       ),
   ].join('\n');
 }
 
-/// [text] after [marker], with its later lines lined up under the first.
+/// [text] after [marker], with its later lines indented by the marker's
+/// width.
 String _indent(String marker, String text) {
   final pad = ' ' * marker.length;
   final lines = text.split('\n');

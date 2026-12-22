@@ -4,6 +4,33 @@
 
 - `MarkdownWriter` writes a document as Markdown that `MarkdownAdapter`
   reads back to the same blocks.
+- `HtmlWriter` (in `package:tagflow/html.dart`) writes a document as
+  clean, escaped, semantic HTML that `HtmlAdapter` reads back to the same
+  blocks: task lists with disabled checkboxes, callouts as
+  `<aside class="callout callout-note">`, disclosures as `<details>`,
+  tables with `<thead>` and alignment, and embeds as
+  `<div data-tagflow-embed>`. It applies a `ContentPolicy` first, and can
+  open links in a new tab and add `LinkRel` values.
+- `PlainTextWriter` writes readable plain text for copy and share,
+  notifications, search and model context, optionally with link URLs.
+- `MarkdownAdapter` reads `<details>`/`<summary>` (with Markdown inside)
+  as a `DisclosureBlock`, inline `<b>`, `<i>`, `<u>`, `<s>`, `<sup>`,
+  `<sub>`, `<kbd>` as marks, `<br>` as a line break and inline `<a>` and
+  `<img>` under the policy. Footnote references become superscript numbers
+  without a dead anchor link, and the definitions an ordered list without
+  back links. The content of inline `<script>` and `<style>` is dropped.
+- `MarkdownWriter` writes disclosures as `<details>` and underline,
+  superscript and subscript as `<u>`, `<sup>` and `<sub>`, so they round
+  trip.
+- `MarkdownStream` holds back a trailing line with an unfinished HTML tag.
+- `HtmlAdapter` reads inline `font-weight`, `font-style`,
+  `text-decoration` and `vertical-align` styles as marks (including the
+  `font-weight: normal` wrapper of a Google Docs paste), GitHub alert and
+  `callout` classes as callouts, `data-tagflow-embed` elements as embeds
+  under the policy, table column alignment, `<br>` inside `<pre>`, and
+  definition terms as bold paragraphs. It drops paragraphs of only
+  `&nbsp;` or `<br>`, and the placeholder of an `iframe`, `video` or
+  `audio` carries its policy-checked `url`.
 
 ## 1.0.0-dev.0
 

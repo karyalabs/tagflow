@@ -47,9 +47,40 @@ final markdown = const MarkdownWriter().write(fromMarkdown);
 to the same blocks, so content stored as Markdown can be edited through
 patches (checking a task, for example) and saved again.
 
-`package:tagflow/html.dart` adds `HtmlAdapter`. Both run every link and image
-through a `ContentPolicy`: only `http`, `https` and `mailto` links, no `data:`
-images and bounded size by default.
+`MarkdownAdapter` reads what people paste from models and docs: GitHub
+alerts, task lists, tables, footnotes, `<details>` blocks (with Markdown
+inside) and inline HTML such as `<sup>`, `<kbd>` and `<br>`.
+
+`package:tagflow/html.dart` adds `HtmlAdapter` and `HtmlWriter`. The adapter
+reads CMS and editor HTML, including the inline styles a Google Docs or Word
+paste carries. The writer produces clean, escaped, semantic HTML that the
+adapter reads back to the same blocks:
+
+```dart
+import 'package:tagflow/html.dart';
+
+final document = const HtmlAdapter().parse(cmsHtml);
+final html = const HtmlWriter(openLinksInNewTab: true).write(document);
+```
+
+Task items are written as disabled checkboxes, callouts as
+`<aside class="callout callout-warning">` (with a `<p class="callout-title">`
+for a custom title), disclosures as `<details>`, code as
+`<pre><code class="language-dart">` and embeds as
+`<div data-tagflow-embed="acme.chart@1">` around their children.
+
+Every adapter and the HTML writer run links and images through a
+`ContentPolicy`: only `http`, `https` and `mailto` links, no `data:` images
+and bounded size by default.
+
+`PlainTextWriter` turns a document into readable text for copy and share,
+notifications, search indexes and model context: list markers and `[x]` for
+tasks, `> ` for quotes, tab-separated table rows and image alt text.
+
+```dart
+final preview = const PlainTextWriter().write(document);
+final withUrls = const PlainTextWriter(includeLinkUrls: true).write(document);
+```
 
 `MarkdownStream` parses Markdown as it arrives, for example from a model. It
 re-parses only the open tail, so finished blocks keep their ids and never
