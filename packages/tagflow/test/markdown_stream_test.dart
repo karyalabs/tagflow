@@ -100,6 +100,31 @@ void main() {
     }
   });
 
+  test('should stream a disclosure without flashing its tags', () {
+    const markdown =
+        'Intro\n\n<details>\n<summary>Why</summary>\n\nBecause.\n\n'
+        '</details>\n\nDone.\n';
+    final stream = MarkdownStream();
+    var sawOpenDisclosure = false;
+    for (final char in markdown.split('')) {
+      stream.add(char);
+      final texts = stream.document.allBlocks.whereType<ParagraphBlock>().map(
+        (block) => plainText(block.spans),
+      );
+      expect(texts.where((text) => text.contains('<')), isEmpty);
+      final last = stream.document.blocks.last;
+      if (last is DisclosureBlock && last.children.isNotEmpty) {
+        sawOpenDisclosure = true;
+      }
+    }
+    expect(sawOpenDisclosure, isTrue);
+    stream.close();
+    expect(
+      stream.document.blocks,
+      const MarkdownAdapter().parse(markdown).blocks,
+    );
+  });
+
   test('should close with the text so far when the source fails', () async {
     final stream = MarkdownStream();
     final source = Stream<String>.multi((sink) {

@@ -148,10 +148,146 @@ void main() {
         ),
       ],
     ),
-    'raw HTML dropped': (
-      '<div>x</div>\n\nhi <b>there</b>',
+    'raw HTML blocks dropped and inline tags read': (
+      '<div>x</div>\n\nhi <b>there</b><br><span>H<sub>2</sub>O</span> '
+          '<u>u <SUP>1</SUP></u><kbd>k</kbd><script>x</script>',
       [
-        ParagraphBlock(id: 'b1', spans: [Span('hi there')]),
+        ParagraphBlock(
+          id: 'b1',
+          spans: [
+            Span('hi '),
+            Span('there', marks: const {Mark.strong}),
+            Span('\nH'),
+            Span('2', marks: const {Mark.subscript}),
+            Span('O '),
+            Span('u ', marks: const {Mark.underline}),
+            Span('1', marks: const {Mark.underline, Mark.superscript}),
+            Span('k', marks: const {Mark.code}),
+          ],
+        ),
+      ],
+    ),
+    'inline HTML links and images under the policy': (
+      '<a href="https://x.dev?a=1&amp;b=2">x</a> <a href="javascript:y">y</a>'
+          ' <img src="https://x.dev/i.png" alt="i" width="20">',
+      [
+        ParagraphBlock(
+          id: 'b0',
+          spans: [
+            Span('x', link: Uri.parse('https://x.dev?a=1&b=2')),
+            Span(' y'),
+          ],
+        ),
+        ImageBlock(id: 'b0.1', url: Uri.parse('https://x.dev/i.png'), alt: 'i'),
+      ],
+    ),
+    'autolinks under the policy and backslash hard breaks': (
+      '<https://a.dev> <javascript:alert(1)> www.b.dev a@c.dev\\\nnext',
+      [
+        ParagraphBlock(
+          id: 'b0',
+          spans: [
+            Span('https://a.dev', link: Uri.parse('https://a.dev')),
+            Span(' javascript:alert(1) '),
+            Span('www.b.dev', link: Uri.parse('http://www.b.dev')),
+            Span(' '),
+            Span('a@c.dev', link: Uri.parse('mailto:a@c.dev')),
+            Span('\nnext'),
+          ],
+        ),
+      ],
+    ),
+    'details with Markdown content, nested and expanded': (
+      '<details>\n<summary>More **info**</summary>\n\nHidden *text*\n\n'
+          '<details open><summary>Inner</summary>\n\n- x\n\n</details>\n'
+          '</details>\n\nafter',
+      [
+        DisclosureBlock(
+          id: 'b0',
+          summary: [
+            Span('More '),
+            Span('info', marks: const {Mark.strong}),
+          ],
+          children: [
+            ParagraphBlock(
+              id: 'b0.0',
+              spans: [
+                Span('Hidden '),
+                Span('text', marks: const {Mark.emphasis}),
+              ],
+            ),
+            DisclosureBlock(
+              id: 'b0.1',
+              initiallyExpanded: true,
+              summary: [Span('Inner')],
+              children: [
+                ListBlock(
+                  id: 'b0.1.0',
+                  items: [
+                    ListItem(
+                      id: 'b0.1.0.0',
+                      children: [
+                        ParagraphBlock(id: 'b0.1.0.0.0', spans: [Span('x')]),
+                      ],
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ],
+        ),
+        ParagraphBlock(id: 'b5', spans: [Span('after')]),
+      ],
+    ),
+    'details in one HTML block, and one never closed': (
+      '<details><summary>One</summary>body</details>\n<details>\n\nrest',
+      [
+        DisclosureBlock(
+          id: 'b0.0',
+          summary: [Span('One')],
+          children: [
+            ParagraphBlock(id: 'b0.0.0', spans: [Span('body')]),
+          ],
+        ),
+        DisclosureBlock(
+          id: 'b0.1',
+          summary: [Span('Details')],
+          children: [
+            ParagraphBlock(id: 'b0.1.0', spans: [Span('rest')]),
+          ],
+        ),
+      ],
+    ),
+    'footnotes as superscript numbers and a closing list': (
+      'Text[^a].\n\n[^a]: The *note*.',
+      [
+        ParagraphBlock(
+          id: 'b0',
+          spans: [
+            Span('Text'),
+            Span('1', marks: const {Mark.superscript}),
+            Span('.'),
+          ],
+        ),
+        ListBlock(
+          id: 'b1',
+          ordered: true,
+          items: [
+            ListItem(
+              id: 'b1.0',
+              children: [
+                ParagraphBlock(
+                  id: 'b1.0.0',
+                  spans: [
+                    Span('The '),
+                    Span('note', marks: const {Mark.emphasis}),
+                    Span('.'),
+                  ],
+                ),
+              ],
+            ),
+          ],
+        ),
       ],
     ),
     'empty input': ('', <Block>[]),

@@ -17,6 +17,11 @@ void main() {
       'quote and alert': '> quoted\n>\n> - item\n\n> [!WARNING]\n> careful',
       'code': '```dart\nfinal a = "```";\n```\n\n---\n\n![a cat](https://x.io/c.png)',
       'table': '| a | b |\n| :-: | --: |\n| 1 | **2** |',
+      'html marks': 'H<sub>2</sub>O, x<sup>**2**</sup> and <u>under *it*</u>',
+      'disclosures':
+          '<details open>\n<summary>More *info*</summary>\n\n- a\n\n'
+          '<details>\n<summary>Empty</summary>\n</details>\n\n</details>',
+      'footnotes': 'See[^1].\n\n[^1]: The note.',
     };
     for (final MapEntry(key: name, value: markdown) in samples.entries) {
       test('should round trip $name', () {

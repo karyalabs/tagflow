@@ -1,3 +1,4 @@
+import 'package:collection/collection.dart';
 import 'package:markdown/markdown.dart' as md;
 import 'package:meta/meta.dart';
 import 'package:tagflow/src/model/blocks.dart';
@@ -9,6 +10,39 @@ import 'package:tagflow/src/policy/content_policy.dart';
 // tree. They never reach the document.
 const _rawInlineTag = 'x-tagflow-raw-html';
 const _rawBlockTag = 'x-tagflow-raw-html-block';
+
+// A `<details>` element folded together from the raw HTML blocks that open
+// and close it and the Markdown blocks between them.
+const _detailsTag = 'x-tagflow-details';
+
+final _detailsToken = RegExp(r'<(/?)details\b([^>]*)>', caseSensitive: false);
+final _summary = RegExp(
+  r'\s*<summary\b[^>]*>([\s\S]*?)</summary\s*>',
+  caseSensitive: false,
+);
+final _openAttribute = RegExp(r'(^|\s)open(\s|=|$)', caseSensitive: false);
+final _htmlTag = RegExp(r'^<(/?)([a-zA-Z][a-zA-Z0-9-]*)([^>]*?)/?>$');
+final _htmlAttribute = RegExp(
+  r"""([a-zA-Z_:][-a-zA-Z0-9_:.]*)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+))""",
+);
+
+/// Inline HTML tags read as marks. Any other inline tag is dropped and the
+/// text around it kept.
+const _htmlMarks = {
+  'b': Mark.strong,
+  'strong': Mark.strong,
+  'i': Mark.emphasis,
+  'em': Mark.emphasis,
+  'u': Mark.underline,
+  'ins': Mark.underline,
+  's': Mark.strikethrough,
+  'del': Mark.strikethrough,
+  'strike': Mark.strikethrough,
+  'code': Mark.code,
+  'kbd': Mark.code,
+  'sup': Mark.superscript,
+  'sub': Mark.subscript,
+};
 
 const _blockTags = {
   'p',
@@ -27,6 +61,7 @@ const _blockTags = {
   'div',
   'section',
   _rawBlockTag,
+  _detailsTag,
 };
 
 const _tones = {
@@ -40,11 +75,25 @@ const _tones = {
 /// Converts GitHub-flavored Markdown into a [TagflowDocument].
 ///
 /// Supports headings, paragraphs, emphasis, strong, strikethrough, inline
-/// code, links, ordered and unordered lists, task lists, block quotes,
-/// GitHub alerts (as [CalloutBlock]s), fenced and indented code, thematic
-/// breaks, images and tables. An image inside a paragraph becomes its own
-/// [ImageBlock] and splits the paragraph around it. Raw HTML is dropped, or
-/// kept as a [ContentPolicy.placeholder] with source `html`.
+/// code, links and autolinks, hard line breaks, ordered and unordered
+/// lists, task lists, block quotes, GitHub alerts (as [CalloutBlock]s),
+/// fenced and indented code, thematic breaks, images, tables and
+/// footnotes. An image inside a paragraph becomes its own [ImageBlock] and
+/// splits the paragraph around it.
+///
+/// Footnote references become superscript numbers, and the definitions an
+/// ordered list at the end of the document.
+///
+/// Raw HTML is read where Markdown authors and models commonly use it:
+///
+/// - `<details>` and `<summary>` become a [DisclosureBlock], with the
+///   Markdown between the opening and closing tags as its content;
+/// - inline `<b>`, `<i>`, `<u>`, `<s>`, `<sup>`, `<sub>`, `<kbd>` and their
+///   synonyms become marks, `<br>` a line break, `<a href>` a link and
+///   `<img src>` an image, all under the policy.
+///
+/// Other raw HTML is dropped, keeping the text between inline tags, or kept
+/// as a [ContentPolicy.placeholder] with source `html` for a block.
 ///
 /// Every link and image URL goes through [policy]: a rejected link keeps its
 /// text, a rejected image becomes a placeholder or disappears. The policy's
@@ -82,19 +131,95 @@ List<List<Block>> parseMarkdownBlocks(
   int firstIndex = 0,
   int usedBlocks = 0,
 }) {
-  final document = md.Document(
-    extensionSet: md.ExtensionSet.gitHubFlavored,
-    blockSyntaxes: const [md.AlertBlockSyntax(), _RawHtmlBlockSyntax()],
-    inlineSyntaxes: [_RawInlineHtmlSyntax()],
-    encodeHtml: false,
-  );
-  final nodes = document.parse(markdown);
+  final nodes = _document().parse(markdown);
   final builder = _Builder(adapter.policy, usedBlocks);
   return [
-    for (final (index, node) in _blockNodes(nodes).indexed)
-      List.unmodifiable(builder.block(node, 'b${firstIndex + index}', 1)),
+    for (final (index, group) in _foldDetails(_blockNodes(nodes)).indexed)
+      List.unmodifiable([
+        // An HTML block that holds several elements numbers them.
+        for (final (part, node) in group.indexed)
+          ...builder.block(
+            node,
+            group.length == 1
+                ? 'b${firstIndex + index}'
+                : 'b${firstIndex + index}.$part',
+            1,
+          ),
+      ]),
   ];
 }
+
+md.Document _document() => md.Document(
+  extensionSet: md.ExtensionSet.gitHubFlavored,
+  blockSyntaxes: const [md.AlertBlockSyntax(), _RawHtmlBlockSyntax()],
+  inlineSyntaxes: [_RawInlineHtmlSyntax()],
+  encodeHtml: false,
+);
+
+/// Folds the raw HTML blocks that open and close a `<details>` element,
+/// and the nodes between them, into one [_detailsTag] element.
+///
+/// CommonMark ends an HTML block at a blank line, so the Markdown inside a
+/// `<details>` arrives as sibling blocks between an opening and a closing
+/// HTML block. The result has one group per entry of [nodes], holding what
+/// that node adds at this level: nothing when it moved into an open
+/// details element, and more than one node when an HTML block holds more
+/// than one element. A `<details>` that is never closed runs to the end, as
+/// in a browser.
+List<List<md.Node>> _foldDetails(List<md.Node> nodes) {
+  if (!nodes.any(_hasDetails)) {
+    return [
+      for (final node in nodes) [node],
+    ];
+  }
+  final groups = <List<md.Node>>[];
+  final open = <md.Element>[];
+  for (final node in nodes) {
+    final group = <md.Node>[];
+    groups.add(group);
+
+    // Adds to the innermost open details, or to this level.
+    void add(md.Node node) => (open.lastOrNull?.children ?? group).add(node);
+
+    // Adds the Markdown in a piece of a raw HTML block.
+    void addMarkdown(String markdown) {
+      if (markdown.trim().isEmpty) return;
+      _blockNodes(_document().parse(markdown)).forEach(add);
+    }
+
+    if (!_hasDetails(node)) {
+      add(node);
+      continue;
+    }
+    final html = (node as md.Element).attributes['html']!;
+    var rest = 0;
+    for (final token in _detailsToken.allMatches(html)) {
+      addMarkdown(html.substring(rest, token.start));
+      rest = token.end;
+      if (token[1]!.isNotEmpty) {
+        // A stray closing tag closes nothing.
+        if (open.isNotEmpty) open.removeLast();
+        continue;
+      }
+      final details = md.Element(_detailsTag, [])
+        ..attributes['open'] = '${_openAttribute.hasMatch(token[2]!)}';
+      if (_summary.matchAsPrefix(html, rest) case final summary?) {
+        details.attributes['summary'] = summary[1]!;
+        rest = summary.end;
+      }
+      // Added while open, so an unclosed element still shows.
+      add(details);
+      open.add(details);
+    }
+    addMarkdown(html.substring(rest));
+  }
+  return groups;
+}
+
+bool _hasDetails(md.Node node) =>
+    node is md.Element &&
+    node.tag == _rawBlockTag &&
+    _detailsToken.hasMatch(node.attributes['html'] ?? '');
 
 /// Groups loose inline nodes (as in a tight list item) into paragraphs so
 /// that every entry is one block-level node.
@@ -138,7 +263,9 @@ final class _Builder {
   }
 
   List<Block> _children(List<md.Node> nodes, String id, int depth) => [
-    for (final (index, node) in _blockNodes(nodes).indexed)
+    for (final (index, node) in _foldDetails(
+      _blockNodes(nodes),
+    ).flattened.indexed)
       ...block(node, '$id.$index', depth + 1),
   ];
 
@@ -147,8 +274,9 @@ final class _Builder {
     final tag = node.tag;
     if (tag == 'p') return _paragraph(node.children ?? const [], id, depth);
     if (tag == 'section') {
-      // Footnote definitions: keep their content in place.
-      return _children(node.children ?? const [], id, depth - 1);
+      // Footnote definitions: the section holds their ordered list.
+      final list = node.children?.whereType<md.Element>().firstOrNull;
+      return list == null ? const [] : block(list, id, depth);
     }
     if (tag == _rawBlockTag) {
       if (!_admit(depth)) return _rejected(id, depth);
@@ -181,6 +309,7 @@ final class _Builder {
         QuoteBlock(id: id, children: _children(children, id, depth)),
       ],
       'div' => [_callout(node, id, depth)],
+      _detailsTag => [_details(node, id, depth)],
       'pre' => [_code(node, id)],
       'hr' => [DividerBlock(id: id)],
       'table' => [_table(node, id, depth)],
@@ -226,6 +355,20 @@ final class _Builder {
       id: id,
       tone: tone ?? CalloutTone.note,
       children: _children(content, id, depth),
+    );
+  }
+
+  DisclosureBlock _details(md.Element node, String id, int depth) {
+    final summary = node.attributes['summary'];
+    final spans = summary == null
+        ? const <Span>[]
+        : _spans(_document().parseInline(summary.trim()));
+    return DisclosureBlock(
+      id: id,
+      // Browsers show "Details" when there is no summary.
+      summary: spans.isEmpty ? [Span('Details')] : spans,
+      initiallyExpanded: node.attributes['open'] == 'true',
+      children: _children(node.children ?? const [], id, depth),
     );
   }
 
@@ -332,16 +475,41 @@ final class _Builder {
     List<Span> out,
     void Function(md.Element image)? onImage,
   ) {
+    // Marks and a link opened by raw HTML tags among [nodes], which apply
+    // to the siblings up to the closing tag.
+    final htmlMarks = <(String, Mark)>[];
+    final htmlLinks = <Uri?>[];
+    var current = marks;
+    var target = link;
+    // Open raw `script` and `style` tags, whose content is never shown.
+    var hidden = 0;
+    void restyle() {
+      current = {...marks, for (final (_, mark) in htmlMarks) mark};
+      target = htmlLinks.isEmpty ? link : htmlLinks.last;
+    }
+
     void add(String text) {
-      if (text.isEmpty) return;
+      if (text.isEmpty || hidden > 0) return;
       final last = out.lastOrNull;
       if (last != null &&
-          last.link == link &&
-          last.marks.length == marks.length &&
-          last.marks.containsAll(marks)) {
-        out[out.length - 1] = Span(last.text + text, marks: marks, link: link);
+          last.link == target &&
+          last.marks.length == current.length &&
+          last.marks.containsAll(current)) {
+        out[out.length - 1] = Span(
+          last.text + text,
+          marks: current,
+          link: target,
+        );
       } else {
-        out.add(Span(text, marks: marks, link: link));
+        out.add(Span(text, marks: current, link: target));
+      }
+    }
+
+    void image(md.Element node) {
+      if (onImage != null) {
+        onImage(node);
+      } else {
+        add(node.attributes['alt'] ?? '');
       }
     }
 
@@ -352,43 +520,95 @@ final class _Builder {
       }
       if (node is! md.Element) continue;
       final children = node.children ?? const <md.Node>[];
-      void nest(Set<Mark> extra, [Uri? target]) =>
-          _inline(children, {...marks, ...extra}, target ?? link, out, onImage);
+      void nest(Set<Mark> extra, [Uri? to]) =>
+          _inline(children, {...current, ...extra}, to ?? target, out, onImage);
+      final classes = node.attributes['class'] ?? '';
       switch (node.tag) {
         case 'br':
           add('\n');
         case 'img':
-          if (onImage != null) {
-            onImage(node);
-          } else {
-            add(node.attributes['alt'] ?? '');
-          }
-        case 'input' || _rawInlineTag:
-          // Task checkboxes are read from the list item; raw HTML tags are
-          // dropped and the text between them kept.
+          image(node);
+        case 'input':
+          // Task checkboxes are read from the list item.
           break;
+        case _rawInlineTag:
+          final tag = _htmlTag.firstMatch(node.attributes['html'] ?? '');
+          if (tag == null) break;
+          final closing = tag[1]!.isNotEmpty;
+          final name = tag[2]!.toLowerCase();
+          final attributes = _attributes(tag[3]!);
+          switch (name) {
+            case 'script' || 'style':
+              if (!closing) {
+                hidden++;
+              } else if (hidden > 0) {
+                hidden--;
+              }
+            case 'br' when !closing:
+              add('\n');
+            case 'img' when !closing:
+              image(md.Element.empty('img')..attributes.addAll(attributes));
+            case 'a' when closing:
+              if (htmlLinks.isNotEmpty) htmlLinks.removeLast();
+            case 'a':
+              // A rejected link keeps its text.
+              final href = attributes['href'];
+              htmlLinks.add(href == null ? null : policy.link(href));
+            case _ when _htmlMarks.containsKey(name):
+              if (!closing) {
+                htmlMarks.add((name, _htmlMarks[name]!));
+              } else if (htmlMarks.lastIndexWhere((open) => open.$1 == name)
+                  case final index when index >= 0) {
+                htmlMarks.removeAt(index);
+              }
+          }
+          restyle();
         case 'code':
-          _inline(children, {...marks, Mark.code}, link, out, null);
+          _inline(children, {...current, Mark.code}, target, out, null);
         case 'strong':
           nest(const {Mark.strong});
         case 'em':
           nest(const {Mark.emphasis});
         case 'del':
           nest(const {Mark.strikethrough});
+        case 'sup' when classes.contains('footnote-ref'):
+          // A footnote reference: its number, without the link to an
+          // anchor the document does not have.
+          _inline(
+            [md.Text(node.textContent)],
+            {...current, Mark.superscript},
+            null,
+            out,
+            null,
+          );
         case 'sup':
           nest(const {Mark.superscript});
         case 'sub':
           nest(const {Mark.subscript});
+        case 'a' when classes.contains('footnote-backref'):
+          // The way back from a footnote to its reference.
+          break;
         case 'a':
           // A rejected link keeps its text.
-          final target = policy.link(node.attributes['href'] ?? '');
-          _inline(children, marks, target, out, onImage);
+          nest(const {}, policy.link(node.attributes['href'] ?? ''));
         default:
           nest(const {});
       }
     }
   }
 }
+
+/// The attributes of a raw HTML tag, with the common character references
+/// decoded.
+Map<String, String> _attributes(String source) => {
+  for (final match in _htmlAttribute.allMatches(source))
+    match[1]!.toLowerCase(): (match[2] ?? match[3] ?? match[4]!)
+        .replaceAll('&quot;', '"')
+        .replaceAll('&#39;', "'")
+        .replaceAll('&lt;', '<')
+        .replaceAll('&gt;', '>')
+        .replaceAll('&amp;', '&'),
+};
 
 /// Removes the leading and trailing whitespace of a run of [spans], keeping
 /// hard line breaks inside it.
@@ -443,7 +663,9 @@ ColumnAlignment _alignment(md.Element cell) {
 final class _RawInlineHtmlSyntax extends md.InlineHtmlSyntax {
   @override
   bool onMatch(md.InlineParser parser, Match match) {
-    parser.addNode(md.Element.empty(_rawInlineTag));
+    parser.addNode(
+      md.Element.empty(_rawInlineTag)..attributes['html'] = match[0]!,
+    );
     return true;
   }
 }
@@ -453,7 +675,7 @@ final class _RawHtmlBlockSyntax extends md.HtmlBlockSyntax {
 
   @override
   md.Node parse(md.BlockParser parser) {
-    super.parse(parser);
-    return md.Element.empty(_rawBlockTag);
+    final html = (super.parse(parser) as md.Text).text;
+    return md.Element.empty(_rawBlockTag)..attributes['html'] = html;
   }
 }

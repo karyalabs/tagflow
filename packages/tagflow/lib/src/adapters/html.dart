@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:collection/collection.dart';
 import 'package:html/dom.dart' as dom;
 import 'package:html/parser.dart' as html_parser;
@@ -9,11 +11,27 @@ import 'package:tagflow/src/policy/content_policy.dart';
 
 /// Reads HTML into a [TagflowDocument].
 ///
-/// The adapter keeps the semantics of the markup and nothing else: inline
-/// styles, classes (other than a code block's `language-*` class) and other
-/// presentational attributes are ignored. Elements it does not know are
-/// transparent, so their content is kept. Content in [blockedTags] is
-/// removed, or replaced by a placeholder when the [policy] keeps them.
+/// The adapter keeps the semantics of the markup and nothing else. Elements
+/// it does not know are transparent, so their content is kept. Content in
+/// [blockedTags] is removed, or replaced by a placeholder when the [policy]
+/// keeps them; the placeholder of an `iframe`, `video` or `audio` carries
+/// its policy-checked `url`.
+///
+/// Presentation is ignored, with a few exceptions that carry meaning in
+/// the HTML that editors and CMSs write:
+///
+/// - inline `font-weight`, `font-style`, `text-decoration` and
+///   `vertical-align` styles become marks, so a Google Docs or Word paste
+///   keeps its bold and italics;
+/// - a code block's `language-*` or `lang-*` class is its language;
+/// - a table cell's `align` or `text-align` sets its column's alignment;
+/// - `callout callout-<tone>` (as `HtmlWriter` writes it) and GitHub's
+///   `markdown-alert markdown-alert-<tone>` classes make a [CalloutBlock];
+/// - a `div` with `data-tagflow-embed` is an [EmbedBlock], checked against
+///   the policy like a decoded one.
+///
+/// Paragraphs of only spaces, `&nbsp;` and `<br>` are dropped, and a
+/// definition term (`dt`) becomes a bold paragraph.
 ///
 /// Every link and image goes through [policy], and the document honors its
 /// depth and size limits. Block ids come from an element's `id` attribute
@@ -94,6 +112,11 @@ const _skipped = {'template', 'head', 'title', 'meta', 'link', 'base'};
 /// the policy keeps one.
 const _media = {'video', 'audio', 'canvas', 'svg', 'math'};
 
+/// Elements whose placeholder carries the URL of what they show.
+const _framed = {'iframe', 'video', 'audio'};
+
+final _tones = {for (final tone in CalloutTone.values) tone.name: tone};
+
 const _markTags = {
   'strong': Mark.strong,
   'b': Mark.strong,
@@ -116,8 +139,9 @@ const _markTags = {
 const _maxElementDepth = 512;
 
 /// The shape of a generated id, reserved so authored ids never collide with
-/// one.
-final _pathId = RegExp(r'^b\d+(\.\d+)*$');
+/// one. `HtmlWriter` leaves ids of this shape out of its output.
+@internal
+final generatedBlockId = RegExp(r'^b\d+(\.\d+)*$');
 
 /// HTML whitespace (U+0009, U+000A, U+000C, U+000D and U+0020).
 final _whitespace = RegExp('[ \t\n\r\f]+');
@@ -133,6 +157,61 @@ final class _Style {
   final Uri? link;
 
   _Style mark(Mark mark) => _Style({...marks, mark}, link);
+
+  /// This style changed by the inline `style` attribute of [element], the
+  /// way editors such as Google Docs and Word write formatting.
+  ///
+  /// Only the properties that map to a [Mark] are read: `font-weight`,
+  /// `font-style`, `text-decoration` and `vertical-align`. A property can
+  /// also remove a mark, as `font-weight: normal` does on the `b` element
+  /// that wraps a Google Docs paste.
+  _Style css(dom.Element element) {
+    final style = element.attributes['style'];
+    if (style == null || !style.contains(':')) return this;
+    final next = {...marks};
+    void set(Mark mark, {required bool on}) =>
+        on ? next.add(mark) : next.remove(mark);
+    for (final declaration in style.split(';')) {
+      final colon = declaration.indexOf(':');
+      if (colon < 0) continue;
+      final name = declaration.substring(0, colon).trim().toLowerCase();
+      final value = declaration
+          .substring(colon + 1)
+          .replaceFirst('!important', '')
+          .trim()
+          .toLowerCase();
+      switch (name) {
+        case 'font-weight':
+          final weight = int.tryParse(value);
+          if (value == 'bold' || value == 'bolder' || (weight ?? 0) >= 600) {
+            set(Mark.strong, on: true);
+          } else if (value == 'normal' ||
+              value == 'lighter' ||
+              weight != null) {
+            set(Mark.strong, on: false);
+          }
+        case 'font-style':
+          if (value == 'italic' || value.startsWith('oblique')) {
+            set(Mark.emphasis, on: true);
+          } else if (value == 'normal') {
+            set(Mark.emphasis, on: false);
+          }
+        case 'text-decoration' || 'text-decoration-line':
+          if (value.contains('none')) {
+            set(Mark.underline, on: false);
+            set(Mark.strikethrough, on: false);
+          }
+          if (value.contains('underline')) set(Mark.underline, on: true);
+          if (value.contains('line-through')) {
+            set(Mark.strikethrough, on: true);
+          }
+        case 'vertical-align':
+          set(Mark.superscript, on: value == 'super');
+          set(Mark.subscript, on: value == 'sub');
+      }
+    }
+    return _Style(next, link);
+  }
 }
 
 /// Where a list of blocks is being built, with the prefix for their ids.
@@ -226,7 +305,10 @@ final class _Text {
 
   void flush() {
     final taken = spans.take();
-    if (taken.isNotEmpty) sink(taken);
+    // Editors pad content with `<p>&nbsp;</p>` and `<p><br></p>`. A run of
+    // only spaces and line breaks is dropped rather than kept as an empty
+    // paragraph, a deviation from HTML, which keeps the blank line.
+    if (taken.any((span) => span.text.trim().isNotEmpty)) sink(taken);
   }
 }
 
@@ -298,19 +380,47 @@ final class _Reader {
     final authored = element?.attributes['id']?.trim();
     if (authored == null || authored.isEmpty) return path;
     // Generated ids are reserved, so a later block can always use its own.
-    if (_pathId.hasMatch(authored)) return path;
+    if (generatedBlockId.hasMatch(authored)) return path;
     return _authoredIds.add(authored) ? authored : path;
   }
 
-  void _placeholder(_Scope scope, _Text text, String source) {
+  /// Keeps a placeholder for [element] when the policy keeps them.
+  ///
+  /// The placeholder of a frame or media element also carries the `url` of
+  /// its `src` (or its first `source` child's) when the policy allows that
+  /// as a link, so a renderer can offer to open the video or page.
+  void _placeholder(_Scope scope, _Text text, dom.Element element) {
     if (!policy.keepPlaceholders) return;
     text.flush();
-    _add(scope, null, (id, _) => policy.placeholder(id: id, source: source));
+    final source = element.localName ?? '';
+    final src =
+        element.attributes['src'] ??
+        element.children
+            .firstWhereOrNull((child) => child.localName == 'source')
+            ?.attributes['src'];
+    final url = src == null || !_framed.contains(source)
+        ? null
+        : policy.link(src);
+    _add(scope, null, (id, _) {
+      final stub = policy.placeholder(id: id, source: source);
+      if (stub == null || url == null) return stub;
+      return EmbedBlock(
+        id: id,
+        type: stub.type,
+        attributes: {...stub.attributes, 'url': '$url'},
+      );
+    });
   }
 
-  void _node(dom.Node node, _Scope scope, _Text text, _Style style, int level) {
+  void _node(
+    dom.Node node,
+    _Scope scope,
+    _Text text,
+    _Style inherited,
+    int level,
+  ) {
     if (node is dom.Text) {
-      text.spans.text(node.data, style);
+      text.spans.text(node.data, inherited);
       return;
     }
     if (node is! dom.Element || level > _maxElementDepth) return;
@@ -324,18 +434,15 @@ final class _Reader {
     }
 
     if (_skipped.contains(tag)) return;
-    if (adapter.blockedTags.contains(tag)) {
-      _placeholder(scope, text, tag);
-      return;
-    }
-    if (_media.contains(tag)) {
-      _placeholder(scope, text, tag);
+    if (adapter.blockedTags.contains(tag) || _media.contains(tag)) {
+      _placeholder(scope, text, node);
       return;
     }
     if (_markTags[tag] case final mark?) {
-      children(style.mark(mark));
+      children(inherited.mark(mark).css(node));
       return;
     }
+    final style = inherited.css(node);
     switch (tag) {
       case 'br':
         text.spans.lineBreak(style);
@@ -390,6 +497,18 @@ final class _Reader {
       case 'details':
         text.flush();
         _details(node, scope, next);
+      case 'div' || 'aside' when _tone(node) != null:
+        text.flush();
+        _callout(node, _tone(node)!, scope, next);
+      case 'div' when node.attributes.containsKey('data-tagflow-embed'):
+        text.flush();
+        _embed(node, scope, text, style, next);
+      case 'dt':
+        // The model has no definition list: a term becomes a bold
+        // paragraph and its description the paragraphs that follow.
+        text.flush();
+        children(style.mark(Mark.strong));
+        text.flush();
       case _ when _blockTransparent.contains(tag):
         text.flush();
         children(style);
@@ -536,9 +655,12 @@ final class _Reader {
               cells.every((cell) => cell.localName == 'th');
         }).length;
       }
+      final first = _cells(rows.first);
       return TableBlock(
         id: id,
-        columns: List.filled(width, ColumnAlignment.start),
+        columns: [
+          for (var c = 0; c < width; c++) _alignment(first.elementAtOrNull(c)),
+        ],
         headerRows: headerRows,
         rows: [
           for (final row in cells)
@@ -592,6 +714,92 @@ final class _Reader {
     });
   }
 
+  /// The tone of a callout element: `callout callout-<tone>` as
+  /// `HtmlWriter` writes it, or `markdown-alert markdown-alert-<tone>` as
+  /// GitHub renders an alert. Null for any other element.
+  CalloutTone? _tone(dom.Element element) {
+    final classes = element.classes;
+    for (final prefix in const ['callout', 'markdown-alert']) {
+      if (!classes.contains(prefix)) continue;
+      for (final name in classes) {
+        if (name.startsWith('$prefix-')) {
+          if (_tones[name.substring(prefix.length + 1)] case final tone?) {
+            return tone;
+          }
+        }
+      }
+    }
+    return null;
+  }
+
+  void _callout(
+    dom.Element element,
+    CalloutTone tone,
+    _Scope scope,
+    int level,
+  ) {
+    final heading = element.children.firstOrNull;
+    final hasTitle =
+        heading != null &&
+        (heading.classes.contains('callout-title') ||
+            heading.classes.contains('markdown-alert-title'));
+    _add(scope, element, (id, inner) {
+      var title = <Span>[];
+      if (hasTitle) {
+        final text = _Text(title.addAll);
+        for (final child in heading.nodes) {
+          _summary(child, text, _Style.none, level);
+        }
+        text.flush();
+        // GitHub writes the tone's name as the title of every alert.
+        if (plainText(title).trim().toLowerCase() == tone.name) title = [];
+      }
+      _flow(
+        element.nodes.where((node) => !hasTitle || node != heading).toList(),
+        inner,
+        level,
+      );
+      return CalloutBlock(
+        id: id,
+        tone: tone,
+        title: title,
+        children: inner.blocks,
+      );
+    });
+  }
+
+  /// Reads a `div` that `HtmlWriter` wrote for an [EmbedBlock]. The embed
+  /// goes through the policy like a decoded one; a `div` with a malformed
+  /// type is read as an ordinary `div`.
+  void _embed(
+    dom.Element element,
+    _Scope scope,
+    _Text text,
+    _Style style,
+    int level,
+  ) {
+    final type = element.attributes['data-tagflow-embed']!;
+    if (!type.contains('.') || type.trim() != type) {
+      for (final child in element.nodes) {
+        _node(child, scope, text, style, level);
+      }
+      text.flush();
+      return;
+    }
+    _add(scope, element, (id, inner) {
+      if (!policy.allowsEmbed(type)) {
+        return policy.placeholder(id: id, source: type);
+      }
+      _flow(element.nodes, inner, level);
+      return EmbedBlock(
+        id: id,
+        type: type,
+        attributes: _jsonObject(element.attributes['data-tagflow-attributes']),
+        children: inner.blocks,
+      );
+    });
+  }
+
   void _summary(dom.Node node, _Text text, _Style style, int level) {
     if (node is dom.Text) {
       text.spans.text(node.data, style);
@@ -617,7 +825,7 @@ final class _Reader {
         final mark? => style.mark(mark),
         null => style,
       },
-    };
+    }.css(node);
     for (final child in node.nodes) {
       _summary(child, text, next, level + 1);
     }
@@ -628,7 +836,20 @@ final class _Reader {
 /// after the start tag, as the HTML spec says; one trailing newline is also
 /// dropped, since a code block has no trailing blank line.
 String _code(dom.Element pre) {
-  final text = pre.text;
+  final buffer = StringBuffer();
+  void visit(dom.Node node) {
+    if (node is dom.Text) {
+      buffer.write(node.data);
+    } else if (node is dom.Element && node.localName == 'br') {
+      // Some editors break lines in `pre` with `br` instead of newlines.
+      buffer.write('\n');
+    } else {
+      node.nodes.forEach(visit);
+    }
+  }
+
+  visit(pre);
+  final text = buffer.toString();
   return text.endsWith('\n') ? text.substring(0, text.length - 1) : text;
 }
 
@@ -654,4 +875,31 @@ double? _size(String? raw) {
   if (raw == null || raw.trim().endsWith('%')) return null;
   final match = _dimension.firstMatch(raw);
   return match == null ? null : double.parse(match.group(1)!);
+}
+
+/// The alignment of a table column from its first cell's `align` attribute
+/// or `text-align` style.
+ColumnAlignment _alignment(dom.Element? cell) {
+  if (cell == null) return ColumnAlignment.start;
+  final style = RegExp(r'text-align\s*:\s*([a-z-]+)')
+      .firstMatch(cell.attributes['style']?.toLowerCase() ?? '')
+      ?.group(1);
+  return switch (style ?? cell.attributes['align']?.trim().toLowerCase()) {
+    'center' || '-webkit-center' => ColumnAlignment.center,
+    // `right` is the end only in left-to-right text, the common case.
+    'end' || 'right' => ColumnAlignment.end,
+    _ => ColumnAlignment.start,
+  };
+}
+
+/// The JSON object in [raw], or an empty map when it is missing or not a
+/// JSON object.
+Map<String, Object?> _jsonObject(String? raw) {
+  if (raw == null) return const {};
+  try {
+    final value = jsonDecode(raw);
+    return value is Map<String, Object?> ? value : const {};
+  } on FormatException {
+    return const {};
+  }
 }

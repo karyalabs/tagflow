@@ -24,6 +24,10 @@ final _structuralPrefix = RegExp(
 );
 final _fenceCharsOnly = RegExp(r'^ {0,3}(?:`+|~+)[ \t]*$');
 
+// A trailing line that starts an HTML tag, such as `<details`, that is not
+// complete yet. Shown early, it would flash as text.
+final _partialTag = RegExp(r'^ {0,3}<[^>]*$');
+
 /// Builds a [TagflowDocument] from Markdown that arrives in chunks, such as
 /// an AI answer streamed token by token.
 ///
@@ -234,7 +238,7 @@ bool _isUnstableLine(String partial, String? previousLine) {
         previousLine != null && _pipeRow.hasMatch(previousLine);
     return !previousIsRow || _delimiterRow.hasMatch(partial);
   }
-  return _structuralPrefix.hasMatch(partial);
+  return _structuralPrefix.hasMatch(partial) || _partialTag.hasMatch(partial);
 }
 
 bool _endsInsideFence(List<String> lines) {
