@@ -1,3 +1,6 @@
+// HTML fixtures are split mid-markup, where a space would change them.
+// ignore_for_file: missing_whitespace_between_adjacent_strings
+
 import 'package:tagflow/html.dart';
 import 'package:tagflow/tagflow.dart';
 import 'package:test/test.dart';
@@ -136,6 +139,108 @@ void main() {
           ),
         ],
       ),
+      'inline styles from editors, inside a Google Docs wrapper': (
+        '<b style="font-weight:normal" id="docs-internal-guid-x"><p>'
+            '<span style="font-weight:700">b</span><span style="font-style:'
+            'italic;text-decoration:underline line-through">i</span>'
+            '<span style="vertical-align:super">1</span>'
+            '<strong style="font-weight: 400">n</strong></p></b>',
+        [
+          p('b0', [
+            Span('b', marks: const {Mark.strong}),
+            Span(
+              'i',
+              marks: const {Mark.emphasis, Mark.underline, Mark.strikethrough},
+            ),
+            Span('1', marks: const {Mark.superscript}),
+            Span('n'),
+          ]),
+        ],
+      ),
+      'GitHub alerts and callout classes to callouts': (
+        '<div class="markdown-alert markdown-alert-tip"><p '
+            'class="markdown-alert-title"><svg></svg>Tip</p><p>t</p></div>'
+            '<aside class="callout callout-caution"><p class="callout-title">'
+            'Hot</p>c</aside>',
+        [
+          CalloutBlock(
+            id: 'b0',
+            tone: CalloutTone.tip,
+            children: [
+              p('b0.0', [Span('t')]),
+            ],
+          ),
+          CalloutBlock(
+            id: 'b1',
+            tone: CalloutTone.caution,
+            title: [Span('Hot')],
+            children: [
+              p('b1.0', [Span('c')]),
+            ],
+          ),
+        ],
+      ),
+      'blank editor paragraphs dropped and definition terms in bold': (
+        '<p>&nbsp;</p><p><br></p><dl><dt>Term</dt><dd>Meaning</dd></dl>',
+        [
+          p('b0', [
+            Span('Term', marks: const {Mark.strong}),
+          ]),
+          p('b1', [Span('Meaning')]),
+        ],
+      ),
+      'pre without code, broken with br': (
+        '<pre>a<br>  b</pre>',
+        [CodeBlock(id: 'b0', text: 'a\n  b')],
+      ),
+      'figures to an image and a caption paragraph': (
+        '<figure><img src="https://a.dev/i.png" alt="i"><figcaption>A '
+            '<i>cat</i></figcaption></figure>',
+        [
+          ImageBlock(id: 'b0', url: Uri.parse('https://a.dev/i.png'), alt: 'i'),
+          p('b1', [
+            Span('A '),
+            Span('cat', marks: const {Mark.emphasis}),
+          ]),
+        ],
+      ),
+      'column alignment from align and text-align': (
+        '<table><tr><td align="center">a</td><td style="text-align:right">'
+            'b</td><td style="text-align: end">c</td></tr></table>',
+        [
+          TableBlock(
+            id: 'b0',
+            columns: const [
+              ColumnAlignment.center,
+              ColumnAlignment.end,
+              ColumnAlignment.end,
+            ],
+            rows: [
+              [
+                TableCell.text(id: 'b0.0.0.0', spans: [Span('a')]),
+                TableCell.text(id: 'b0.0.1.0', spans: [Span('b')]),
+                TableCell.text(id: 'b0.0.2.0', spans: [Span('c')]),
+              ],
+            ],
+          ),
+        ],
+      ),
+      'embed elements to embeds': (
+        '<div data-tagflow-embed="acme.chart@1" '
+            'data-tagflow-attributes=\'{"n":1}\'><p>x</p></div>'
+            '<div data-tagflow-embed="no type">y</div>',
+        [
+          EmbedBlock(
+            id: 'b0',
+            type: 'acme.chart@1',
+            attributes: const {'n': 1},
+            children: [
+              p('b0.0', [Span('x')]),
+            ],
+          ),
+          p('b1', [Span('y')]),
+        ],
+      ),
       'loose and transparent content into paragraphs': (
         'a <span>b</span><div>c</div><section><p>d</p></section>',
         [
@@ -180,12 +285,43 @@ void main() {
 
   test('should keep placeholders for blocked tags and media on request', () {
     final blocks = parse(
-      '<iframe></iframe><video>fallback</video>',
+      '<iframe src="https://a.dev/v"></iframe><video>fallback'
+      '<source src="javascript:x"></video><script src="https://a.dev/s.js">'
+      '</script>',
       policy: const ContentPolicy(keepPlaceholders: true),
     );
     expect(
-      [for (final block in blocks) (block as EmbedBlock).attributes['source']],
-      ['iframe', 'video'],
+      [for (final block in blocks) (block as EmbedBlock).attributes],
+      [
+        {'source': 'iframe', 'url': 'https://a.dev/v'},
+        {'source': 'video'},
+        {'source': 'script'},
+      ],
+    );
+  });
+
+  test('should drop embeds the policy does not allow', () {
+    const html = '<div data-tagflow-embed="acme.pay@1"><p>x</p></div>';
+    const only = {'acme.chart@1'};
+    expect(
+      parse(html, policy: const ContentPolicy(allowedEmbedTypes: only)),
+      isEmpty,
+    );
+    expect(
+      parse(
+        html,
+        policy: const ContentPolicy(
+          allowedEmbedTypes: only,
+          keepPlaceholders: true,
+        ),
+      ),
+      [
+        EmbedBlock(
+          id: 'b0',
+          type: EmbedBlock.unsupported,
+          attributes: const {'source': 'acme.pay@1'},
+        ),
+      ],
     );
   });
 

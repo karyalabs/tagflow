@@ -11,10 +11,10 @@ import 'package:tagflow/src/model/span.dart';
 /// trips, ids included. A few things Markdown cannot say are written as
 /// close as it gets:
 ///
-/// - superscript, subscript and underline marks are dropped, keeping the
-///   text;
+/// - underline, superscript and subscript marks are written as `<u>`,
+///   `<sup>` and `<sub>`, and a disclosure as `<details>` and `<summary>`
+///   around its content, the HTML that GitHub and `MarkdownAdapter` read;
 /// - a callout's custom title is dropped (an alert has only its tone);
-/// - a disclosure becomes its summary in bold followed by its content;
 /// - an embed writes only its children;
 /// - a table without a header row gets an empty one, and hard line breaks
 ///   in headings and table cells become spaces.
@@ -51,16 +51,7 @@ String _block(Block block) => switch (block) {
       _blocks(children),
     ].where((text) => text.isNotEmpty).join('\n'),
   ),
-  DisclosureBlock(:final summary, :final children) => _blocks([
-    ParagraphBlock(
-      id: block.id,
-      spans: [
-        for (final span in summary)
-          Span(span.text, marks: {...span.marks, Mark.strong}, link: span.link),
-      ],
-    ),
-    ...children,
-  ]),
+  DisclosureBlock() => _details(block),
   CodeBlock(:final text, :final language) => _code(text, language),
   ImageBlock(:final url, :final alt) => '![${_escape(alt)}](${_url(url)})',
   DividerBlock() => '---',
@@ -100,6 +91,16 @@ String _item(ListItem item, String marker, {required bool loose}) {
     for (final line in lines.skip(1))
       if (line.isEmpty) '' else '$pad$line',
   ].join('\n');
+}
+
+String _details(DisclosureBlock block) {
+  final open = '<details${block.initiallyExpanded ? ' open' : ''}>';
+  final summary = '<summary>${_inline(block.summary, breaks: false)}</summary>';
+  final content = _blocks(block.children);
+  // A blank line after the summary lets the content be Markdown again.
+  return content.isEmpty
+      ? '$open\n$summary\n</details>'
+      : '$open\n$summary\n\n$content\n\n</details>';
 }
 
 String _quote(String text) => [
@@ -142,11 +143,33 @@ String _table(TableBlock table) {
   ].join('\n');
 }
 
-/// The marks Markdown can write, outermost first. Code is innermost
-/// because nothing can nest inside a code span.
-const _written = [Mark.strong, Mark.emphasis, Mark.strikethrough, Mark.code];
+/// The marks Markdown can write, outermost first. HTML tags go outside the
+/// Markdown delimiters, so those always sit next to text and flank the way
+/// CommonMark needs. Code is innermost because nothing can nest inside a
+/// code span.
+const _written = [
+  Mark.underline,
+  Mark.superscript,
+  Mark.subscript,
+  Mark.strong,
+  Mark.emphasis,
+  Mark.strikethrough,
+  Mark.code,
+];
 
-const _delimiters = {
+const _opening = {
+  Mark.underline: '<u>',
+  Mark.superscript: '<sup>',
+  Mark.subscript: '<sub>',
+  Mark.strong: '**',
+  Mark.emphasis: '*',
+  Mark.strikethrough: '~~',
+};
+
+const _closing = {
+  Mark.underline: '</u>',
+  Mark.superscript: '</sup>',
+  Mark.subscript: '</sub>',
   Mark.strong: '**',
   Mark.emphasis: '*',
   Mark.strikethrough: '~~',
@@ -164,7 +187,7 @@ String _inline(List<Span> spans, {bool breaks = true}) {
   void close(Object entry) {
     out.write(switch (entry) {
       final Uri url => '](${_url(url)})',
-      final Mark mark => _delimiters[mark]!,
+      final Mark mark => _closing[mark]!,
       _ => '',
     });
   }
@@ -204,7 +227,7 @@ String _inline(List<Span> spans, {bool breaks = true}) {
     pending = trail;
     for (final entry in wanted.skip(keep)) {
       open.add(entry);
-      out.write(entry is Uri ? '[' : _delimiters[entry as Mark]);
+      out.write(entry is Uri ? '[' : _opening[entry as Mark]);
     }
     out.write(
       span.marks.contains(Mark.code)
