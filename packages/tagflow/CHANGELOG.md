@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+- `MarkdownFile` edits a Markdown file without rewriting it. It holds the text
+  together with its document: `MarkdownFile.parse(text).text` is `text`, byte
+  for byte, checking a task changes one character, and any other edit
+  rewrites the smallest block that changed. Bullets, wrapping, blank lines,
+  comments and reference definitions elsewhere stay, and YAML front matter is
+  kept out of the document, as `frontMatter`. `update` takes the edits of
+  `document.edit`, and `apply` a patch.
+- `MarkdownAdapter` no longer adds empty items to a list of footnotes when a
+  footnote ends with a list, nor puts the footnotes into a `<details>` that is
+  never closed. `MarkdownWriter` keeps two lists apart that have only an
+  empty list between them.
 - `BuiltInHighlighter` no longer crashes AOT-compiled programs (release
   builds, `dart compile exe`) on long Markdown with bold text or code spans.
   The compiler gets one loop wrong, which is now written another way.

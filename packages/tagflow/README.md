@@ -96,6 +96,9 @@ link definitions, and URLs its policy rejects. The documentation of
 `MarkdownWriter` has the full list. Take front matter off first: the adapter
 reads it as content.
 
+For a file that belongs to a person, use a `MarkdownFile` instead, which
+changes only what was edited.
+
 `MarkdownAdapter` reads what people paste from models and docs: GitHub
 alerts, task lists, tables, footnotes, `<details>` blocks (with Markdown
 inside) and inline HTML such as `<sup>`, `<kbd>` and `<br>`. Types such as
@@ -277,6 +280,40 @@ final next = document.apply(patch).value!;
 
 Inserts return the new id, `replace` keeps the replaced block's id, and the
 result is an ordinary `DocumentPatch` to apply or send.
+
+## Edit a file without rewriting it
+
+Writing a whole document back changes bullets, wrapping and escapes the
+person chose, and drops comments and link titles. A `MarkdownFile` holds a
+Markdown text together with its document and changes only the source of what
+was edited:
+
+```dart
+final file = MarkdownFile.parse(await disk.readAsString());
+file.document; // to show, find tasks in and so on
+file.frontMatter; // the YAML at the very top, as a string
+
+final next = file.update((edit) => edit.toggleTask('b2.1'));
+await disk.writeAsString(next.text); // one character is different
+```
+
+`file.apply(patch)` does the same with a `DocumentPatch` and returns a result
+like `document.apply`.
+
+- `MarkdownFile.parse(text).text` is always `text`, byte for byte.
+- Checking a task changes the one character in its box, at any depth.
+- Any other edit rewrites the smallest block that changed, such as one list
+  item or one paragraph of a quote. Inserted blocks get the blank lines and
+  the list marker that fit their place, a removed block takes the blank lines
+  on one side with it, and a moved block keeps its source.
+- Every edit is checked by reading the result. Where it would make something
+  else read differently, more is rewritten, up to the whole text in the
+  worst case.
+- What the document does not hold, such as a comment, a link title or a
+  reference link, is lost in the paragraph that was edited, and only there.
+
+The document keeps its ids from edit to edit, so keep the file while it is
+open. Ids of a text that is parsed again come from positions once more.
 
 ## Syntax highlighting
 

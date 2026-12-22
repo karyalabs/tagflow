@@ -3,6 +3,7 @@ import 'package:markdown/markdown.dart' as md;
 import 'package:meta/meta.dart';
 import 'package:tagflow/src/adapters/html_tag.dart';
 import 'package:tagflow/src/adapters/inline_memory.dart';
+import 'package:tagflow/src/adapters/markdown_source.dart';
 import 'package:tagflow/src/adapters/math.dart';
 import 'package:tagflow/src/model/blocks.dart';
 import 'package:tagflow/src/model/document.dart';
@@ -170,7 +171,8 @@ final class MarkdownAdapter {
 /// empty when the policy dropped that block. When [markdown] starts with a
 /// list, its items are numbered from [firstItem]. Used by `MarkdownStream` to
 /// re-parse only the open tail of a stream, with [memory] of what it read
-/// there before.
+/// there before. `MarkdownFile` passes a [recorder] to learn where every
+/// block is.
 @internal
 List<List<Block>> parseMarkdownBlocks(
   MarkdownAdapter adapter,
@@ -179,19 +181,21 @@ List<List<Block>> parseMarkdownBlocks(
   int firstItem = 0,
   int usedBlocks = 0,
   InlineMemory? memory,
+  MarkdownRecorder? recorder,
 }) {
-  final builder = _Builder(adapter, usedBlocks)
+  final builder = _Builder(adapter, usedBlocks, recorder)
     ..openList = 'b$firstIndex'
     ..firstItem = firstItem;
   final document = builder.document();
   final nodes = (memory?.wrap(document) ?? document).parse(markdown);
-  return [
+  final blocks = [
     for (final (index, group) in builder.fold(_blockNodes(nodes)).indexed)
-      List.unmodifiable([
+      List<Block>.unmodifiable([
         // An HTML block that holds several elements numbers them.
         for (final (part, node) in group.indexed)
-          ...builder.block(
+          ...builder.child(
             node,
+            null,
             group.length == 1
                 ? 'b${firstIndex + index}'
                 : 'b${firstIndex + index}.$part',
@@ -199,6 +203,8 @@ List<List<Block>> parseMarkdownBlocks(
           ),
       ]),
   ];
+  recorder?.isCutOff = builder.used >= adapter.policy.maxBlocks;
+  return blocks;
 }
 
 md.Document _document({required bool math}) => md.Document(
@@ -231,10 +237,12 @@ md.Document _document({required bool math}) => md.Document(
 /// that node adds at this level: nothing when it moved into an open
 /// details element, and more than one node when an HTML block holds more
 /// than one element. A `<details>` that is never closed runs to the end, as
-/// in a browser. [parse] reads the Markdown in a piece of an HTML block.
+/// in a browser. [read] is the document for the Markdown between two offsets
+/// of an HTML block.
 List<List<md.Node>> _foldDetails(
   List<md.Node> nodes,
-  List<md.Node> Function(String markdown) parse,
+  md.Document Function(md.Element html, int start, int end) read,
+  MarkdownRecorder? recorder,
 ) {
   if (!nodes.any(_hasDetails)) {
     return [
@@ -243,6 +251,7 @@ List<List<md.Node>> _foldDetails(
   }
   final groups = <List<md.Node>>[];
   final open = <md.Element>[];
+  var last = nodes.first;
   for (final node in nodes) {
     final group = <md.Node>[];
     groups.add(group);
@@ -250,17 +259,25 @@ List<List<md.Node>> _foldDetails(
     // Adds to the innermost open details, or to this level.
     void add(md.Node node) => (open.lastOrNull?.children ?? group).add(node);
 
-    // Adds the Markdown in a piece of a raw HTML block.
-    void addMarkdown(String markdown) {
-      if (markdown.trim().isEmpty) return;
-      _blockNodes(parse(markdown)).forEach(add);
+    if (node is md.Element && node.tag == 'section') {
+      // The footnotes of the document, even after an unclosed element.
+      group.add(node);
+      break;
     }
-
+    last = node;
     if (!_hasDetails(node)) {
       add(node);
       continue;
     }
     final html = (node as md.Element).attributes['html']!;
+
+    // Adds the Markdown in a piece of the raw HTML block.
+    void addMarkdown(int start, int end) {
+      final markdown = html.substring(start, end);
+      if (markdown.trim().isEmpty) return;
+      _blockNodes(read(node, start, end).parse(markdown)).forEach(add);
+    }
+
     final tags = HtmlTag.allIn(html).toList();
     final lastSummaryEnd = tags.lastIndexWhere(
       (tag) => tag.name == 'summary' && tag.isClosing,
@@ -269,11 +286,14 @@ List<List<md.Node>> _foldDetails(
     for (var i = 0; i < tags.length; i++) {
       final tag = tags[i];
       if (tag.name != 'details') continue;
-      addMarkdown(html.substring(rest, tag.start));
+      addMarkdown(rest, tag.start);
       rest = tag.end;
       if (tag.isClosing) {
         // A stray closing tag closes nothing.
-        if (open.isNotEmpty) open.removeLast();
+        if (open.isNotEmpty) {
+          final details = open.removeLast();
+          recorder?.close(details, node);
+        }
         continue;
       }
       final details = md.Element(_detailsTag, [])
@@ -297,8 +317,12 @@ List<List<md.Node>> _foldDetails(
       // Added while open, so an unclosed element still shows.
       add(details);
       open.add(details);
+      recorder?.open(details, node);
     }
-    addMarkdown(html.substring(rest));
+    addMarkdown(rest, html.length);
+  }
+  for (final details in open) {
+    recorder?.close(details, last);
   }
   return groups;
 }
@@ -331,10 +355,13 @@ List<md.Node> _blockNodes(List<md.Node> nodes) {
 }
 
 final class _Builder {
-  _Builder(this.adapter, this.used);
+  _Builder(this.adapter, this.used, this.recorder);
 
   final MarkdownAdapter adapter;
   int used;
+
+  /// Learns which node each block is made from.
+  final MarkdownRecorder? recorder;
 
   /// The id of the list whose items are numbered from [firstItem].
   String? openList;
@@ -342,10 +369,14 @@ final class _Builder {
 
   ContentPolicy get policy => adapter.policy;
 
-  md.Document document() => _document(math: adapter.math);
+  md.Document document([md.Element? html, int start = 0, int end = 0]) {
+    final document = _document(math: adapter.math);
+    return recorder?.document(document, html: html, start: start, end: end) ??
+        document;
+  }
 
   List<List<md.Node>> fold(List<md.Node> nodes) =>
-      _foldDetails(nodes, (markdown) => document().parse(markdown));
+      _foldDetails(nodes, document, recorder);
 
   /// Whether a block at [depth] fits the policy limits. Counts it when so.
   bool _admit(int depth) {
@@ -364,8 +395,14 @@ final class _Builder {
 
   List<Block> _children(List<md.Node> nodes, String id, int depth) => [
     for (final (index, node) in fold(_blockNodes(nodes)).flattened.indexed)
-      ...block(node, '$id.$index', depth + 1),
+      ...child(node, id, '$id.$index', depth + 1),
   ];
+
+  /// The blocks of [node], a child of the block [parent] or of the document.
+  List<Block> child(md.Node node, String? parent, String id, int depth) {
+    recorder?.place(parent, id, node);
+    return block(node, id, depth);
+  }
 
   List<Block> block(md.Node node, String id, int depth) {
     if (node is! md.Element) return const [];
@@ -405,7 +442,11 @@ final class _Builder {
           start: int.tryParse(node.attributes['start'] ?? '') ?? 1,
           items: [
             for (final (index, item)
-                in children.whereType<md.Element>().indexed)
+                in children
+                    .whereType<md.Element>()
+                    // The way back from a footnote that ends with a list.
+                    .where((item) => item.tag == 'li')
+                    .indexed)
               ?_item(
                 item,
                 '$id.${id == openList ? index + firstItem : index}',

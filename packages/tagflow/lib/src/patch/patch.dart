@@ -84,7 +84,7 @@ List<BlockOp> diffBlocks(List<Block> previous, List<Block> next) {
       if (before[block.id] case final index? when previous[index] != block)
         BlockOp.replace(block.id, block),
   ];
-  final staying = _longestIncreasing([
+  final staying = longestIncreasing([
     for (var i = start; i < next.length; i++) ?before[next[i].id],
   ]);
   // Going forward, every block before `i` is in place, so the next one goes
@@ -108,7 +108,8 @@ List<BlockOp> diffBlocks(List<Block> previous, List<Block> next) {
 
 /// The longest run of increasing [values], not necessarily next to each
 /// other. The values are distinct.
-Set<int> _longestIncreasing(List<int> values) {
+@internal
+Set<int> longestIncreasing(List<int> values) {
   // `ends[n]` is the position of the smallest value that ends a run of
   // n + 1 values, and `links` leads from a position to the one before it.
   final ends = <int>[];
