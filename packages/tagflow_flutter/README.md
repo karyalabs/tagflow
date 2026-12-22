@@ -9,6 +9,12 @@ TagflowView(
 )
 ```
 
+The [example app](example) is a tour built on the widgets library alone:
+a live Markdown playground with the JSON wire format, an AI answer
+streamed through `MarkdownStream`, an HTML article under the content
+policy, and the keyboard reader from `tagflow_kata`. Run it with
+`flutter run` in `example/`.
+
 - **Registry.** `TagflowRegistry` decides which widget renders each block:
   app overrides, then extensions (such as a tables or charts package), then
   the built-ins, then a fallback. Builders render children through the same

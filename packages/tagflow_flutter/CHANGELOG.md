@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- An example app in `example/`, built on the widgets library alone: a
+  Markdown playground with the JSON wire format, a streamed answer, an HTML
+  article under the content policy, and the keyboard reader.
 - **Breaking:** no design system dependency. tagflow_flutter now uses only
   `package:flutter/widgets.dart`, so apps built without Material (such as
   Canvas) no longer pull it in.
