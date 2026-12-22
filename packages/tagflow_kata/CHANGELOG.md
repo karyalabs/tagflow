@@ -13,6 +13,8 @@
   enters.
 - Tapping a task item, or activating its checkbox with a screen reader,
   sends the same `ChangeDocument` as Enter (`DocumentReader.toggleTask`).
+- `TagflowReaderView` scrolls only as far as the active block needs, instead
+  of moving it to the top, and draws the outline just outside the block.
 
 ## 1.0.0-dev.0
 

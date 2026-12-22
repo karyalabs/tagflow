@@ -242,7 +242,14 @@ class _Checkbox extends StatelessWidget {
           borderRadius: BorderRadius.circular(3),
         ),
         child: checked
-            ? const CustomPaint(painter: _CheckPainter(Color(0xFFFFFFFF)))
+            // Dark on the light accent of a dark theme.
+            ? CustomPaint(
+                painter: _CheckPainter(
+                  color.computeLuminance() > 0.4
+                      ? const Color(0xFF000000)
+                      : const Color(0xFFFFFFFF),
+                ),
+              )
             : null,
       ),
     ),

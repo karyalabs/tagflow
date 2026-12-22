@@ -25,6 +25,7 @@ class _StreamScreenState extends State<StreamScreen> {
 
   MarkdownStream _answer = MarkdownStream();
   Timer? _timer;
+  int _sent = 0;
 
   @override
   void initState() {
@@ -36,15 +37,15 @@ class _StreamScreenState extends State<StreamScreen> {
     _timer?.cancel();
     _answer.dispose();
     _answer = MarkdownStream();
-    var next = 0;
-    _timer = Timer.periodic(const Duration(milliseconds: 25), (timer) {
-      if (next == _tokens.length) {
+    _sent = 0;
+    _timer = Timer.periodic(const Duration(milliseconds: 40), (timer) {
+      if (_sent == _tokens.length) {
         timer.cancel();
         _answer.close();
       } else {
-        _answer.add(_tokens[next++]);
+        _answer.add(_tokens[_sent++]);
       }
-      setState(() {}); // Only for the caption; the view follows updates.
+      setState(() {}); // Only for the left pane; the view follows updates.
     });
   }
 
@@ -56,50 +57,61 @@ class _StreamScreenState extends State<StreamScreen> {
   }
 
   @override
-  Widget build(BuildContext context) {
-    final palette = Palette.of(context);
-    final document = _answer.document;
-    return Screen(
-      children: [
-        Align(
-          alignment: AlignmentDirectional.centerEnd,
-          child: DecoratedBox(
-            decoration: BoxDecoration(
-              color: palette.accent,
-              borderRadius: BorderRadius.circular(16),
-            ),
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-              child: Text(
-                streamQuestion,
-                style: TextStyle(color: palette.page),
+  Widget build(BuildContext context) => SplitView(
+    source: Pane(
+      title: 'What the model sends: $_sent of ${_tokens.length} tokens',
+      child: FollowEnd(
+        builder: (controller) => Source(
+          _tokens.take(_sent).join(),
+          language: 'markdown',
+          controller: controller,
+        ),
+      ),
+    ),
+    result: Pane(
+      title: 'What the reader sees',
+      trailing: Button(
+        label: _answer.isClosed ? 'Replay' : 'Restart',
+        onTap: () => setState(_play),
+      ),
+      child: FollowEnd(
+        // A new stream per replay, so the view starts from empty.
+        key: ObjectKey(_answer),
+        builder: (controller) => ScrollingPage(
+          controller: controller,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            spacing: 20,
+            children: [
+              const _Question(streamQuestion),
+              TagflowStreamView(
+                updates: _answer.updates,
+                initial: _answer.document,
+                onLink: widget.onLink,
               ),
-            ),
+            ],
           ),
         ),
-        TagflowStreamView(
-          // A new stream per replay, so the view starts from empty.
-          key: ObjectKey(_answer),
-          updates: _answer.updates,
-          initial: document,
-          onLink: widget.onLink,
-        ),
-        Row(
-          spacing: 12,
-          children: [
-            Button(
-              label: _answer.isClosed ? 'Replay' : 'Restart',
-              onTap: () => setState(_play),
-            ),
-            Expanded(
-              child: Hint(
-                '${_answer.isClosed ? 'Done' : 'Streaming'}: revision '
-                '${document.revision}, ${document.blocks.length} blocks',
-              ),
-            ),
-          ],
-        ),
-      ],
-    );
-  }
+      ),
+    ),
+  );
+}
+
+class _Question extends StatelessWidget {
+  const _Question(this.text);
+
+  final String text;
+
+  @override
+  Widget build(BuildContext context) => Align(
+    alignment: AlignmentDirectional.centerEnd,
+    child: Container(
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+      decoration: BoxDecoration(
+        color: AppColors.of(context).wash,
+        borderRadius: BorderRadius.circular(16),
+      ),
+      child: Text(text, style: TagflowTheme.of(context).paragraphStyle),
+    ),
+  );
 }

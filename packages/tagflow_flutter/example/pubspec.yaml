@@ -14,7 +14,36 @@ dependencies:
   tagflow: ^1.0.0-dev.0
   tagflow_flutter: ^1.0.0-dev.0
   tagflow_kata: ^1.0.0-dev.0
+  tagflow_math: ^1.0.0-dev.0
 
 dev_dependencies:
   flutter_test:
     sdk: flutter
+
+flutter:
+  assets:
+    - assets/alice.html
+    # The Build screen shows its own source, so the two never drift apart.
+    - lib/launch_plan.dart
+    - lib/registry.dart
+  # Latin subsets, under the SIL Open Font License (see fonts/*-OFL.txt).
+  fonts:
+    - family: Inter
+      fonts:
+        - asset: fonts/Inter-Regular.ttf
+        - asset: fonts/Inter-Italic.ttf
+          style: italic
+        - asset: fonts/Inter-SemiBold.ttf
+          weight: 600
+    - family: Literata
+      fonts:
+        - asset: fonts/Literata-Regular.ttf
+        - asset: fonts/Literata-Italic.ttf
+          style: italic
+        - asset: fonts/Literata-SemiBold.ttf
+          weight: 600
+    - family: JetBrains Mono
+      fonts:
+        - asset: fonts/JetBrainsMono-Regular.ttf
+        - asset: fonts/JetBrainsMono-SemiBold.ttf
+          weight: 600

@@ -262,7 +262,11 @@ class _StopState extends State<_Stop> {
     setState(() => _active = active);
     if (!active) return;
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) unawaited(Scrollable.ensureVisible(context));
+      if (!mounted) return;
+      // Scrolls only when the block or its outline is out of view, so the
+      // page stays put while the reader moves within it.
+      final box = context.findRenderObject()! as RenderBox;
+      box.showOnScreen(rect: (Offset.zero & box.size).inflate(12));
     });
   }
 
@@ -273,7 +277,8 @@ class _StopState extends State<_Stop> {
     position: DecorationPosition.foreground,
     decoration: _active
         ? BoxDecoration(
-            border: Border.all(color: widget.color, width: 2),
+            // Drawn two pixels outside the block, clear of its text.
+            border: Border.all(color: widget.color, width: 2, strokeAlign: 3),
             borderRadius: const BorderRadius.all(Radius.circular(4)),
           )
         : const BoxDecoration(),

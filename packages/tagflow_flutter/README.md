@@ -10,10 +10,11 @@ TagflowView(
 ```
 
 The [example app](example) is a tour built on the widgets library alone:
-a live Markdown playground with the JSON wire format, an AI answer
-streamed through `MarkdownStream`, an HTML article under the content
-policy, and the keyboard reader from `tagflow_kata`. Run it with
-`flutter run` in `example/`.
+a live Markdown editor, a streamed AI answer with math, a page built in
+Dart, an HTML article under the content policy, a whole book in a sliver,
+and the keyboard reader from `tagflow_kata`. Run it with `flutter run` in
+`example/`, and copy from its [themes](example/lib/look.dart) and
+[registry](example/lib/registry.dart).
 
 ## Set up once
 

@@ -101,6 +101,40 @@ void main() {
     });
   });
 
+  testWidgets('should scroll only as far as the active block needs', (
+    tester,
+  ) async {
+    final reader = DocumentReader(
+      const MarkdownAdapter().parse(
+        [for (var i = 0; i < 40; i++) 'Paragraph $i'].join('\n\n'),
+      ),
+    );
+    addTearDown(reader.dispose);
+    await tester.pumpWidget(
+      WidgetsApp(
+        color: const Color(0xFFFFFFFF),
+        builder: (context, _) => SingleChildScrollView(
+          child: TagflowReaderView(reader: reader, autofocus: true),
+        ),
+      ),
+    );
+    final position = tester
+        .state<ScrollableState>(find.byType(Scrollable).first)
+        .position;
+
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+    await tester.pumpAndSettle();
+    expect(position.pixels, 0);
+
+    for (var i = 0; i < 30; i++) {
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+      await tester.pumpAndSettle();
+    }
+    final last = tester.getRect(find.text('Paragraph 31'));
+    expect(position.pixels, greaterThan(0));
+    expect(last.bottom, inInclusiveRange(540, 600));
+  });
+
   testWidgets('should drive the reader from the keyboard', (tester) async {
     final reader = DocumentReader(_document());
     addTearDown(reader.dispose);

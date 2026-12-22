@@ -150,12 +150,17 @@ final class TagflowBlockContext {
   }
 
   /// Shows [spans] as one block of text. See [spans].
-  Widget text(List<Span> spans, {TextStyle? style, TextAlign? textAlign}) =>
-      Text.rich(
-        this.spans(spans, style: style),
-        textAlign: textAlign,
-        textScaler: TextScaler.noScaling,
-      );
+  Widget text(List<Span> spans, {TextStyle? style, TextAlign? textAlign}) {
+    final content = this.spans(spans, style: style);
+    return Text.rich(
+      content,
+      // A line of nothing but code, math or a chip is still as tall as one
+      // of plain text, so table cells and list items line up.
+      strutStyle: StrutStyle.fromTextStyle(content.style!),
+      textAlign: textAlign,
+      textScaler: TextScaler.noScaling,
+    );
+  }
 
   TextStyle _styleFor(Span span, TextStyle base) {
     var style = base;

@@ -34,9 +34,9 @@ TagflowView(
 ```
 
 To see it all working, run the
-[example app](packages/tagflow_flutter/example): a Markdown playground,
-a streamed AI answer, an HTML article and the keyboard reader, with no
-Material or Cupertino.
+[example app](packages/tagflow_flutter/example): a live Markdown editor, a
+streamed AI answer with math, a page built in Dart, an HTML article, a whole
+book and the keyboard reader, in three looks, with no Material or Cupertino.
 
 ```bash
 cd packages/tagflow_flutter/example && flutter run -d chrome

@@ -233,6 +233,43 @@ void main() {
       });
       expect(size, 20);
     });
+
+    testWidgets('should keep lines without plain text as tall as text', (
+      tester,
+    ) async {
+      final registry = const TagflowRegistry().overrideSpans(
+        (context, span, style) => span.link == null
+            ? null
+            : const WidgetSpan(child: SizedBox.square(dimension: 4)),
+      );
+      await tester.pumpWidget(
+        _app(
+          SingleChildScrollView(
+            child: TagflowView(
+              registry: registry,
+              document: _doc([
+                _p('text', 'Text'),
+                ParagraphBlock(
+                  id: 'code',
+                  spans: [
+                    Span('Code', marks: const {Mark.code}),
+                  ],
+                ),
+                ParagraphBlock(
+                  id: 'chip',
+                  spans: [Span('Chip', link: Uri.parse('user:1'))],
+                ),
+              ]),
+            ),
+          ),
+        ),
+      );
+
+      double height(String id) =>
+          tester.getSize(find.byKey(ValueKey<String>(id))).height;
+      expect(height('code'), height('text'));
+      expect(height('chip'), height('text'));
+    });
   });
 
   testWidgets('should render each update of a stream view', (tester) async {

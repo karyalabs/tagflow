@@ -44,7 +44,13 @@
   are raised and lowered in every font.
 - `TagflowDisclosure` is public and can be controlled with `expanded` and
   `onExpandedChanged`, so an override can drive disclosures from outside.
-- An example app in `example/`, built on the widgets library alone.
+- A line that holds only code, math or a widget is as tall as a line of
+  text, so table cells and list items line up.
+- The check mark of a task is dark when the link color is light, as on most
+  dark themes.
+- An example app in `example/`, built on the widgets library alone: six
+  screens in three switchable looks, with math, a mention chip, a chart
+  embed, a document built in Dart and a whole book in a `TagflowSliver`.
 
 ## 1.0.0-dev.0
 
