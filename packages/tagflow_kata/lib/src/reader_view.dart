@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/semantics.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
@@ -29,7 +30,8 @@ class TagflowReaderView extends StatefulWidget {
   const TagflowReaderView({
     required this.reader,
     this.onAction,
-    this.registry = const TagflowRegistry(),
+    this.onImage,
+    this.registry,
     this.theme,
     this.focusNode,
     this.autofocus = false,
@@ -42,9 +44,13 @@ class TagflowReaderView extends StatefulWidget {
   /// Called with each action the host should carry out.
   final ValueChanged<TagflowAction>? onAction;
 
-  /// The registry to render with. Disclosures are rendered by the view so
-  /// they stay in step with the reader.
-  final TagflowRegistry registry;
+  /// Called with an image the reader taps, as [TagflowView.onImage].
+  final ValueChanged<ImageBlock>? onImage;
+
+  /// The registry to render with, ahead of the one of the `TagflowScope`
+  /// above. Disclosures are rendered by the view so they stay in step with
+  /// the reader.
+  final TagflowRegistry? registry;
 
   /// The theme, or null for the ambient one, as [TagflowView.theme].
   final TagflowTheme? theme;
@@ -61,6 +67,8 @@ class TagflowReaderView extends StatefulWidget {
 
 class _TagflowReaderViewState extends State<TagflowReaderView> {
   StreamSubscription<Object?>? _transitions;
+  final _active = ValueNotifier<String?>(null);
+  late final _expanded = ValueNotifier(_reader.expanded);
   bool _focused = false;
 
   DocumentReader get _reader => widget.reader;
@@ -77,21 +85,34 @@ class _TagflowReaderViewState extends State<TagflowReaderView> {
     if (oldWidget.reader != widget.reader) {
       unawaited(_transitions?.cancel());
       _listen();
+      _sync();
     }
   }
 
   @override
   void dispose() {
     unawaited(_transitions?.cancel());
+    _active.dispose();
+    _expanded.dispose();
     super.dispose();
   }
 
   void _listen() {
     _transitions = _reader.cursor.transitions.listen((transition) {
       if (transition.before == transition.after) return;
-      if (mounted) setState(() {});
+      // A transition without an intent is new content: another document, or
+      // a disclosure that opened or closed.
+      if (transition.intent == null) setState(() {});
+      _sync();
       if (transition.origin == Origin.keyboard) _announce();
     });
+  }
+
+  void _sync() {
+    _active.value = _focused ? _reader.activeUnit?.id : null;
+    if (!setEquals(_expanded.value, _reader.expanded)) {
+      _expanded.value = _reader.expanded;
+    }
   }
 
   void _announce() {
@@ -134,50 +155,76 @@ class _TagflowReaderViewState extends State<TagflowReaderView> {
     return KeyEventResult.ignored;
   }
 
-  @override
-  Widget build(BuildContext context) {
-    final active = _focused ? _reader.activeUnit?.id : null;
-    final inner = widget.registry.override<DisclosureBlock>(
-      (context, block) => TagflowDisclosure(
-        summary: context.text(block.summary),
-        expanded: _reader.expanded.contains(block.id),
+  // Every callback below is a method rather than a closure made in build, so
+  // the view's settings stay equal and moving the cursor rebuilds only the
+  // blocks it leaves and enters.
+
+  void _openLink(Uri url) => _act(OpenLink(url));
+
+  void _toggleTask(ListItem item) => _act(_reader.toggleTask(item.id));
+
+  void _copyCode(CodeBlock code) => _act(CopyText(code.text));
+
+  Widget _disclosure(TagflowBlockContext context, DisclosureBlock block) {
+    final summary = context.text(block.summary);
+    return ValueListenableBuilder(
+      valueListenable: _expanded,
+      builder: (_, expanded, child) => TagflowDisclosure(
+        summary: summary,
+        expanded: expanded.contains(block.id),
+        color: context.theme.mutedStyle.color,
         onExpandedChanged: (open) {
           _reader.setExpanded(block.id, expanded: open);
           _act(ToggleDisclosure(blockId: block.id, expanded: open));
         },
-        child: context.renderAll(block.children),
+        child: child!,
       ),
-    );
-    final registry = const TagflowRegistry()
-        .override<Block>(
-          (context, block) => _Stop(
-            active: block.id == active,
-            color: context.theme.linkStyle.color ?? const Color(0xFF0969DA),
-            child: inner.build(context, block),
-          ),
-        )
-        .withFallback(inner.buildFallback);
-    return Focus(
-      focusNode: widget.focusNode,
-      autofocus: widget.autofocus,
-      onKeyEvent: _onKey,
-      onFocusChange: (focused) => setState(() => _focused = focused),
-      child: TagflowView(
-        document: _reader.document,
-        registry: registry,
-        theme: widget.theme,
-        onLink: (url) => _act(OpenLink(url)),
-        onTask: (item) => _act(_reader.toggleTask(item.id)),
-      ),
+      child: context.renderAll(block.children),
     );
   }
+
+  Widget _stop(TagflowBlockContext context, Block block, Widget child) => _Stop(
+    id: block.id,
+    active: _active,
+    color: context.theme.linkStyle.color ?? const Color(0xFF0969DA),
+    child: child,
+  );
+
+  @override
+  Widget build(BuildContext context) => Focus(
+    focusNode: widget.focusNode,
+    autofocus: widget.autofocus,
+    onKeyEvent: _onKey,
+    onFocusChange: (focused) {
+      _focused = focused;
+      _sync();
+    },
+    child: TagflowView(
+      document: _reader.document,
+      registry: (widget.registry ?? const TagflowRegistry())
+          .override<DisclosureBlock>(_disclosure)
+          .decorate(_stop),
+      theme: widget.theme,
+      onLink: _openLink,
+      onTask: _toggleTask,
+      onImage: widget.onImage,
+      // Without a host to act, the button copies to the clipboard itself.
+      onCopyCode: widget.onAction == null ? null : _copyCode,
+    ),
+  );
 }
 
-/// Outlines the active block and scrolls it into view.
+/// Outlines the block [id] while it is [active] and scrolls it into view.
 class _Stop extends StatefulWidget {
-  const _Stop({required this.active, required this.color, required this.child});
+  const _Stop({
+    required this.id,
+    required this.active,
+    required this.color,
+    required this.child,
+  });
 
-  final bool active;
+  final String id;
+  final ValueListenable<String?> active;
   final Color color;
   final Widget child;
 
@@ -186,26 +233,50 @@ class _Stop extends StatefulWidget {
 }
 
 class _StopState extends State<_Stop> {
+  late var _active = widget.active.value == widget.id;
+
   @override
-  void didUpdateWidget(_Stop oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (widget.active && !oldWidget.active) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) unawaited(Scrollable.ensureVisible(context));
-      });
-    }
+  void initState() {
+    super.initState();
+    widget.active.addListener(_update);
   }
 
   @override
-  Widget build(BuildContext context) {
-    if (!widget.active) return widget.child;
-    return DecoratedBox(
-      position: DecorationPosition.foreground,
-      decoration: BoxDecoration(
-        border: Border.all(color: widget.color, width: 2),
-        borderRadius: const BorderRadius.all(Radius.circular(4)),
-      ),
-      child: widget.child,
-    );
+  void didUpdateWidget(_Stop oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.active == widget.active) return;
+    oldWidget.active.removeListener(_update);
+    widget.active.addListener(_update);
+    _active = widget.active.value == widget.id;
   }
+
+  @override
+  void dispose() {
+    widget.active.removeListener(_update);
+    super.dispose();
+  }
+
+  void _update() {
+    final active = widget.active.value == widget.id;
+    if (active == _active) return;
+    setState(() => _active = active);
+    if (!active) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) unawaited(Scrollable.ensureVisible(context));
+    });
+  }
+
+  // The box is always there, so a block keeps its state when the cursor
+  // enters or leaves it.
+  @override
+  Widget build(BuildContext context) => DecoratedBox(
+    position: DecorationPosition.foreground,
+    decoration: _active
+        ? BoxDecoration(
+            border: Border.all(color: widget.color, width: 2),
+            borderRadius: const BorderRadius.all(Radius.circular(4)),
+          )
+        : const BoxDecoration(),
+    child: widget.child,
+  );
 }

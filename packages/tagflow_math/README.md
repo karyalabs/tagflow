@@ -4,13 +4,20 @@ LaTeX math as native Flutter widgets, for AI answers and docs. No web view,
 no JavaScript and no images: a parser, TeX's layout rules and the KaTeX
 fonts, painted straight to the canvas.
 
+To typeset the math in tagflow documents, register it once above your app:
+
 ```dart
 import 'package:tagflow_math/tagflow_math.dart';
 
-TagflowMath(r'x = \frac{-b \pm \sqrt{b^2 - 4ac}}{2a}', display: true)
+TagflowScope(registry: tagflowMath, child: const MyApp())
 ```
 
-The package does not need the other tagflow packages.
+Every `$x^2$` and `$$...$$` (or `\(...\)` and `\[...\]`) in a Markdown
+answer now renders as math. A formula on its own is a widget:
+
+```dart
+TagflowMath(r'x = \frac{-b \pm \sqrt{b^2 - 4ac}}{2a}', display: true)
+```
 
 - **Two modes.** With `display: true` a formula has a line of its own:
   larger, with limits above and below its operators, and scrolling sideways

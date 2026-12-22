@@ -33,7 +33,7 @@
 - `package:tagflow/code.dart`: syntax highlighting in pure Dart.
   `Highlighter` splits code into `CodeToken`s of a `TokenKind`, and
   `BuiltInHighlighter` reads about twenty common languages in linear time
-  without throwing.
+  without throwing. `PlainHighlighter` turns highlighting off.
 - `MarkdownWriter` writes a document as Markdown that `MarkdownAdapter`
   reads back to the same blocks.
 - `HtmlWriter` (in `package:tagflow/html.dart`) writes a document as

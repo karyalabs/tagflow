@@ -71,7 +71,15 @@ Widget _cell({
         ColumnAlignment.center => AlignmentDirectional.topCenter,
         ColumnAlignment.end => AlignmentDirectional.topEnd,
       },
-      child: child,
+      // The cell's column fills the cell, so its text aligns itself too.
+      child: DefaultTextStyle.merge(
+        textAlign: switch (alignment) {
+          ColumnAlignment.start => TextAlign.start,
+          ColumnAlignment.center => TextAlign.center,
+          ColumnAlignment.end => TextAlign.end,
+        },
+        child: child,
+      ),
     ),
   );
   return isHeader

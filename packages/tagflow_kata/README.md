@@ -41,3 +41,17 @@ TagflowReaderView(
   onAction: handle,
 )
 ```
+
+Labels come from `ReaderStrings`, in English by default. Extend it to
+translate them, or to have formulas spoken with `tagflow_math`:
+
+```dart
+class SpokenMath extends ReaderStrings {
+  const SpokenMath();
+
+  @override
+  String formula(String tex) => describeMath(parseMath(tex));
+}
+
+final reader = DocumentReader(document, strings: const SpokenMath());
+```

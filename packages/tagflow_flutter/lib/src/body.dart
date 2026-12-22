@@ -29,17 +29,14 @@ Widget buildDocument(
   final blocks = document.blocks;
   final content = switch (entrance) {
     BlockEntrance.none => root.renderAll(blocks),
-    BlockEntrance.appear || BlockEntrance.fadeIn => Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      spacing: scope.theme.blockSpacing,
-      children: [
-        for (final block in blocks)
-          FadeInBlock(
-            key: ValueKey(block.id),
-            animate: entrance == BlockEntrance.fadeIn,
-            child: root.render(block),
-          ),
-      ],
+    BlockEntrance.appear || BlockEntrance.fadeIn => stackBlocks(
+      blocks,
+      (block) => FadeInBlock(
+        key: ValueKey(block.id),
+        animate: entrance == BlockEntrance.fadeIn,
+        child: root.render(block),
+      ),
+      space: scope.theme.spaceBetween,
     ),
   };
   return selectable

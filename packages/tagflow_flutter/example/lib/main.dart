@@ -26,10 +26,12 @@ class TagflowExample extends StatelessWidget {
       pageBuilder: (context, _, _) => builder(context),
     ),
     home: Builder(
-      builder: (context) => TagflowThemeScope(
+      builder: (context) => TagflowScope(
         // Follow the platform: rebuilds when the system switches modes.
-        theme: TagflowTheme.fallback(
-          brightness: MediaQuery.platformBrightnessOf(context),
+        theme: TagflowTheme.from(
+          palette: MediaQuery.platformBrightnessOf(context) == Brightness.dark
+              ? TagflowPalette.dark
+              : TagflowPalette.light,
         ),
         child: const _Shell(),
       ),

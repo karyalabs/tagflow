@@ -1,9 +1,11 @@
 import 'dart:async';
 
+import 'package:flutter/semantics.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
-import 'package:tagflow/code.dart'
-    show BuiltInHighlighter, CodeToken, Highlighter;
+import 'package:tagflow/code.dart' show CodeToken, Highlighter;
+import 'package:tagflow_flutter/src/scope.dart';
+import 'package:tagflow_flutter/src/strings.dart';
 import 'package:tagflow_flutter/src/theme.dart';
 
 /// A block of code with a header that names its [language] and a copy
@@ -19,7 +21,6 @@ import 'package:tagflow_flutter/src/theme.dart';
 ///   (context, block) => TagflowCodeBlock(
 ///     code: block.text,
 ///     language: block.language,
-///     highlighter: context.highlighter,
 ///     theme: context.theme,
 ///   ),
 /// )
@@ -31,7 +32,7 @@ class TagflowCodeBlock extends StatefulWidget {
   const TagflowCodeBlock({
     required this.code,
     this.language,
-    this.highlighter = const BuiltInHighlighter(),
+    this.highlighter,
     this.theme,
     this.onCopy,
     super.key,
@@ -44,7 +45,8 @@ class TagflowCodeBlock extends StatefulWidget {
   /// passed to [highlighter]. Null when unknown.
   final String? language;
 
-  /// Splits [code] into tokens to color, or null to show it plain.
+  /// Splits [code] into tokens to color. Defaults to the one of the
+  /// `TagflowScope` above.
   final Highlighter? highlighter;
 
   /// The tokens to render with. Defaults to [TagflowTheme.of].
@@ -59,28 +61,38 @@ class TagflowCodeBlock extends StatefulWidget {
 }
 
 class _CodeBlockState extends State<TagflowCodeBlock> {
+  Highlighter? _highlighter;
   List<CodeToken>? _tokens;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _useHighlighter();
+  }
 
   @override
   void didUpdateWidget(TagflowCodeBlock oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.code != widget.code ||
-        oldWidget.language != widget.language ||
-        oldWidget.highlighter != widget.highlighter) {
+        oldWidget.language != widget.language) {
       _tokens = null;
     }
+    _useHighlighter();
+  }
+
+  void _useHighlighter() {
+    final next = widget.highlighter ?? TagflowSettings.of(context).highlighter;
+    if (next == _highlighter) return;
+    _highlighter = next;
+    _tokens = null;
   }
 
   // Highlighting runs once per change of the code, not on every rebuild,
   // so a streamed answer only rehighlights the block that grew.
-  List<CodeToken>? get _highlighted {
-    final highlighter = widget.highlighter;
-    if (highlighter == null) return null;
-    return _tokens ??= highlighter.highlight(
-      widget.code,
-      language: widget.language,
-    );
-  }
+  List<CodeToken> get _highlighted => _tokens ??= _highlighter!.highlight(
+    widget.code,
+    language: widget.language,
+  );
 
   Future<void> _copy() async {
     final onCopy = widget.onCopy;
@@ -100,21 +112,18 @@ class _CodeBlockState extends State<TagflowCodeBlock> {
         : style.copyWith(fontSize: scaler.scale(style.fontSize!));
     final base = theme.codeBlockStyle;
     final codeTheme = theme.codeTheme;
-    final tokens = _highlighted;
     final code = Text.rich(
       TextSpan(
-        text: tokens == null ? widget.code : null,
         style: scaled(base.copyWith(fontSize: base.fontSize ?? 14)),
         children: [
-          if (tokens != null)
-            for (final token in tokens)
-              TextSpan(
-                text: token.text,
-                style: switch (codeTheme.styleOf(token.kind)) {
-                  final style? => scaled(style),
-                  null => null,
-                },
-              ),
+          for (final token in _highlighted)
+            TextSpan(
+              text: token.text,
+              style: switch (codeTheme.styleOf(token.kind)) {
+                final style? => scaled(style),
+                null => null,
+              },
+            ),
         ],
       ),
       softWrap: false,
@@ -144,7 +153,11 @@ class _CodeBlockState extends State<TagflowCodeBlock> {
                       overflow: TextOverflow.ellipsis,
                     ),
                   ),
-                  _CopyButton(onCopy: _copy, style: muted),
+                  _CopyButton(
+                    onCopy: _copy,
+                    strings: TagflowSettings.of(context).strings,
+                    style: muted,
+                  ),
                 ],
               ),
             ),
@@ -163,9 +176,14 @@ class _CodeBlockState extends State<TagflowCodeBlock> {
 /// A text button that reads "Copy", then "Copied" for two seconds after
 /// the reader activates it by pointer, keyboard or screen reader.
 class _CopyButton extends StatefulWidget {
-  const _CopyButton({required this.onCopy, required this.style});
+  const _CopyButton({
+    required this.onCopy,
+    required this.strings,
+    required this.style,
+  });
 
   final Future<void> Function() onCopy;
+  final TagflowStrings strings;
   final TextStyle style;
 
   @override
@@ -189,6 +207,14 @@ class _CopyButtonState extends State<_CopyButton> {
     await widget.onCopy();
     if (!mounted) return;
     setState(() => _copied = true);
+    // The button keeps its label, so a screen reader needs to be told.
+    unawaited(
+      SemanticsService.sendAnnouncement(
+        View.of(context),
+        widget.strings.copied,
+        Directionality.of(context),
+      ),
+    );
     _reset?.cancel();
     _reset = Timer(_confirmation, () {
       if (mounted) setState(() => _copied = false);
@@ -201,7 +227,7 @@ class _CopyButtonState extends State<_CopyButton> {
     return Semantics(
       container: true,
       button: true,
-      label: 'Copy code',
+      label: widget.strings.copyCode,
       onTap: _activate,
       excludeSemantics: true,
       child: FocusableActionDetector(
@@ -224,7 +250,7 @@ class _CopyButtonState extends State<_CopyButton> {
             child: Padding(
               padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
               child: Text(
-                _copied ? 'Copied' : 'Copy',
+                _copied ? widget.strings.copied : widget.strings.copy,
                 style: widget.style,
                 textScaler: TextScaler.noScaling,
               ),

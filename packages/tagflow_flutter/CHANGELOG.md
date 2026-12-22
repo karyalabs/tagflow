@@ -2,52 +2,49 @@
 
 ## Unreleased
 
-- Math shows as its TeX source: a `MathBlock` as centered code that
-  scrolls sideways, and `Mark.math` in the inline code style. Override
-  `MathBlock` in the registry to typeset it.
-- Code blocks are syntax highlighted and have a header with their
-  language and a Copy button (a screen reader button labelled "Copy
-  code"). `TagflowView.highlighter` picks the highlighter (the built-in
-  one by default, null for none), `TagflowView.onCopyCode` replaces the
-  clipboard copy, and `TagflowTheme.codeTheme` (a `TagflowCodeTheme`)
-  colors each `TokenKind`, with light and dark GitHub palettes.
-  `TagflowCodeBlock` is public for registry overrides, and
-  `TagflowBlockContext` exposes `highlighter` and `onCopyCode`.
-- An example app in `example/`, built on the widgets library alone: a
-  Markdown playground with the JSON wire format, a streamed answer, an HTML
-  article under the content policy, and the keyboard reader.
 - **Breaking:** no design system dependency. tagflow_flutter now uses only
-  `package:flutter/widgets.dart`, so apps built without Material (such as
-  Canvas) no longer pull it in.
-  - `TagflowTheme` is a plain class, not a `ThemeExtension`, and
-    `TagflowTheme.fromTheme` is gone. Use `TagflowThemeScope` to theme
-    many views, or `TagflowTheme.fallback(brightness: ...)`, which a view
-    uses on its own for the platform's brightness.
+  `package:flutter/widgets.dart`, so apps built without Material no longer
+  pull it in.
+  - `TagflowTheme` is a plain class, not a `ThemeExtension`.
+    `TagflowTheme.from` replaces `fromTheme`: it derives every token from a
+    body style, a heading style, a code style and a `TagflowPalette`.
   - `selectable` uses a `SelectableRegion` with no toolbar; wrap the view
     in your own selection area for one.
-- `TagflowView.onTask` makes task items tappable, with a screen reader
-  tap action on the checkbox. The view reports the item; the app changes
-  the document.
+- `TagflowScope` sets the theme, registry, code highlighter, image resolver
+  and strings for every view below it. Scopes nest, and a view's own
+  `registry` (now nullable) and `theme` win.
+- `TagflowStrings` holds the words tagflow shows or tells a screen reader,
+  so apps can translate them.
+- `TagflowRegistry.overrideSpans` replaces inline content, such as mentions
+  or math, and `TagflowRegistry.decorate` wraps every block's widget.
+- Code blocks are syntax highlighted and have a header with their language
+  and a Copy button. `TagflowTheme.codeTheme` colors each `TokenKind`,
+  `TagflowScope.highlighter` picks the highlighter, `onCopyCode` on the
+  views replaces the clipboard copy, and `TagflowCodeBlock` is public for
+  registry overrides.
+- Math shows as its TeX source, or typeset with `tagflow_math`.
 - `TagflowSliver` renders a document lazily in a `CustomScrollView`, so
-  long documents scroll smoothly: only blocks near the viewport are built,
-  through the same registry, keys and block spacing as `TagflowView`.
-- Images fit phones: they scale down to the available width, keep their
-  aspect ratio when the block gives a width and height, have rounded
-  corners, and show a muted box with their alt text while they load or if
-  they fail.
-- `onImage` on the views reports image taps, with a screen reader tap
-  action on images that have alt text.
-- `imageResolver` on the views turns image URLs into `ImageProvider`s, so
-  apps can load images through their own cache or from assets and files.
-  `TagflowBlockContext.imageFor` and `onImage` give overrides the same.
-- Wide tables scroll horizontally instead of squeezing their cells.
-  Columns size to their content between 48 and 280 logical pixels, and
-  header cells are bold and carry the column header semantics role.
+  long documents scroll smoothly.
+- `TagflowView.onTask` makes task items tappable, with a screen reader tap
+  action on the checkbox. The view reports the item; the app changes the
+  document.
+- Images scale down to the available width, keep their aspect ratio, and
+  show a muted box with their alt text while they load or if they fail.
+  `onImage` on the views reports taps, and `TagflowScope.imageResolver`
+  loads them through an app's own cache, assets or files.
+- Wide tables scroll sideways instead of squeezing their cells, header
+  cells are bold and have the column header role, and cell text follows
+  its column's alignment.
 - `TagflowStreamView` fades in blocks that an update adds, unless the
-  platform asks for reduced motion, and takes `onTask`, `onImage` and
-  `imageResolver` like `TagflowView`.
+  platform asks for reduced motion.
+- A block rebuilds only when it or the view's settings change, so an update
+  to a long or streaming document costs only the blocks it touches.
+- Headings have more space above them (`TagflowTheme.headingSpacing`),
+  nested lists sit as close as their items, and superscript and subscript
+  are raised and lowered in every font.
 - `TagflowDisclosure` is public and can be controlled with `expanded` and
   `onExpandedChanged`, so an override can drive disclosures from outside.
+- An example app in `example/`, built on the widgets library alone.
 
 ## 1.0.0-dev.0
 

@@ -1,5 +1,4 @@
 import 'package:flutter/widgets.dart';
-import 'package:tagflow/code.dart' show BuiltInHighlighter, Highlighter;
 import 'package:tagflow/tagflow.dart'
     show CodeBlock, ImageBlock, ListItem, TagflowDocument;
 import 'package:tagflow_flutter/src/block_context.dart';
@@ -22,14 +21,12 @@ class TagflowView extends StatelessWidget {
   /// Creates a view of [document].
   const TagflowView({
     required this.document,
-    this.registry = const TagflowRegistry(),
+    this.registry,
     this.theme,
     this.onLink,
     this.onTask,
     this.onImage,
-    this.imageResolver,
     this.selectable = false,
-    this.highlighter = const BuiltInHighlighter(),
     this.onCopyCode,
     super.key,
   });
@@ -37,10 +34,12 @@ class TagflowView extends StatelessWidget {
   /// The document to render.
   final TagflowDocument document;
 
-  /// Decides which widget renders each block.
-  final TagflowRegistry registry;
+  /// Decides which widget renders each block, ahead of the registry of the
+  /// `TagflowScope` above.
+  final TagflowRegistry? registry;
 
-  /// The tokens to render with. Defaults to [TagflowTheme.of].
+  /// The tokens to render with. Defaults to [TagflowTheme.of], which
+  /// reads the `TagflowScope` above.
   final TagflowTheme? theme;
 
   /// Called with the target of a link the reader activates. Links are not
@@ -58,24 +57,12 @@ class TagflowView extends StatelessWidget {
   /// Images are not interactive when this is null.
   final ValueChanged<ImageBlock>? onImage;
 
-  /// Turns image URLs into the providers that load them, for example to
-  /// use an app's image cache or to load assets. Images load with a
-  /// [NetworkImage] when this is null.
-  final TagflowImageResolver? imageResolver;
-
   /// Whether the reader can select and copy text across blocks.
   ///
   /// Selection uses a [SelectableRegion] with no toolbar of its own, so it
   /// needs no design system: keyboard copy works anywhere, and an app that
   /// wants a toolbar wraps the view in its own selection area instead.
   final bool selectable;
-
-  /// Highlights code blocks, with colors from [TagflowTheme.codeTheme].
-  ///
-  /// Defaults to the [BuiltInHighlighter] from `package:tagflow/code.dart`;
-  /// pass another [Highlighter] to plug in your own, or null to show code
-  /// unhighlighted.
-  final Highlighter? highlighter;
 
   /// Called with a code block whose copy button the reader activates.
   ///
@@ -88,14 +75,13 @@ class TagflowView extends StatelessWidget {
     context,
     document: document,
     selectable: selectable,
-    scope: ViewScope(
+    scope: ViewScope.of(
+      context,
       registry: registry,
-      theme: theme ?? TagflowTheme.of(context),
+      theme: theme,
       onLink: onLink,
       onTask: onTask,
       onImage: onImage,
-      imageResolver: imageResolver,
-      highlighter: highlighter,
       onCopyCode: onCopyCode,
     ),
   );

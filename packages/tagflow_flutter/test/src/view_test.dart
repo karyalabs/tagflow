@@ -209,7 +209,7 @@ void main() {
           MediaQuery(
             data: const MediaQueryData(textScaler: TextScaler.linear(2)),
             child: TagflowView(
-              theme: TagflowTheme.fallback().copyWith(
+              theme: TagflowTheme.from().copyWith(
                 paragraphStyle: const TextStyle(fontSize: 10),
               ),
               document: _doc([

@@ -83,13 +83,15 @@ void main() {
       final resolved = <Uri>[];
       await tester.pumpWidget(
         _phone(
-          TagflowView(
-            document: TagflowDocument(blocks: [image]),
-            onImage: tapped.add,
+          TagflowScope(
             imageResolver: (url) {
               resolved.add(url);
               return NetworkImage(url.toString());
             },
+            child: TagflowView(
+              document: TagflowDocument(blocks: [image]),
+              onImage: tapped.add,
+            ),
           ),
         ),
       );

@@ -2,8 +2,15 @@
 
 ## Unreleased
 
-- Display math is a reading unit ("Math, x^2") with a "Copy math" target.
-  `CopyTarget` takes an optional `label`.
+- `ReaderStrings` holds every label the reader gives its stops, so apps can
+  translate them. Targets take their `label` instead of making it.
+- Display math is a reading unit with a copy target. Return
+  `describeMath(parseMath(tex))` from `ReaderStrings.formula` to have
+  formulas spoken with `tagflow_math`.
+- `TagflowReaderView` takes `onImage`, sends a tap on a code block's Copy
+  button to `onAction` as `CopyText`, uses the registry of the
+  `TagflowScope` above, and rebuilds only the blocks the cursor leaves and
+  enters.
 - Tapping a task item, or activating its checkbox with a screen reader,
   sends the same `ChangeDocument` as Enter (`DocumentReader.toggleTask`).
 

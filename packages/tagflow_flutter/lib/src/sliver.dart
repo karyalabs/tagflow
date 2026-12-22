@@ -1,6 +1,6 @@
 import 'package:flutter/widgets.dart';
 import 'package:tagflow/tagflow.dart'
-    show ImageBlock, ListItem, TagflowDocument;
+    show CodeBlock, ImageBlock, ListItem, TagflowDocument;
 import 'package:tagflow_flutter/src/block_context.dart';
 import 'package:tagflow_flutter/src/registry.dart';
 import 'package:tagflow_flutter/src/theme.dart';
@@ -33,12 +33,12 @@ class TagflowSliver extends StatelessWidget {
   /// Creates a sliver of [document].
   const TagflowSliver({
     required this.document,
-    this.registry = const TagflowRegistry(),
+    this.registry,
     this.theme,
     this.onLink,
     this.onTask,
     this.onImage,
-    this.imageResolver,
+    this.onCopyCode,
     super.key,
   });
 
@@ -46,7 +46,7 @@ class TagflowSliver extends StatelessWidget {
   final TagflowDocument document;
 
   /// See [TagflowView.registry].
-  final TagflowRegistry registry;
+  final TagflowRegistry? registry;
 
   /// See [TagflowView.theme].
   final TagflowTheme? theme;
@@ -60,18 +60,19 @@ class TagflowSliver extends StatelessWidget {
   /// See [TagflowView.onImage].
   final ValueChanged<ImageBlock>? onImage;
 
-  /// See [TagflowView.imageResolver].
-  final TagflowImageResolver? imageResolver;
+  /// See [TagflowView.onCopyCode].
+  final ValueChanged<CodeBlock>? onCopyCode;
 
   @override
   Widget build(BuildContext context) {
-    final scope = ViewScope(
+    final scope = ViewScope.of(
+      context,
       registry: registry,
-      theme: theme ?? TagflowTheme.of(context),
+      theme: theme,
       onLink: onLink,
       onTask: onTask,
       onImage: onImage,
-      imageResolver: imageResolver,
+      onCopyCode: onCopyCode,
     );
     final root = rootContext(context, scope);
     final blocks = document.blocks;
@@ -79,7 +80,9 @@ class TagflowSliver extends StatelessWidget {
     return SliverList.separated(
       itemCount: blocks.length,
       itemBuilder: (_, index) => root.render(blocks[index]),
-      separatorBuilder: (_, _) => SizedBox(height: scope.theme.blockSpacing),
+      separatorBuilder: (_, index) => SizedBox(
+        height: scope.theme.spaceBetween(blocks[index], blocks[index + 1]),
+      ),
       // Lets a block that moves keep its state, found by its id key.
       findItemIndexCallback: (key) {
         if (key is! ValueKey<String>) return null;

@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/rendering.dart';
 import 'package:flutter/widgets.dart' hide TableCell;
 import 'package:tagflow/tagflow.dart';
@@ -5,6 +7,7 @@ import 'package:tagflow_flutter/src/block_context.dart';
 import 'package:tagflow_flutter/src/code_block.dart';
 import 'package:tagflow_flutter/src/image.dart';
 import 'package:tagflow_flutter/src/table.dart';
+import 'package:tagflow_flutter/src/theme.dart';
 
 /// Builds the built-in widget for [block].
 ///
@@ -37,6 +40,7 @@ Widget buildBuiltIn(TagflowBlockContext context, Block block) {
       TagflowDisclosure(
         summary: context.text(summary),
         initiallyExpanded: initiallyExpanded,
+        color: theme.mutedStyle.color,
         child: context.renderAll(children),
       ),
     CodeBlock() => _code(context, block),
@@ -59,7 +63,7 @@ Widget buildBuiltIn(TagflowBlockContext context, Block block) {
 Widget defaultFallback(TagflowBlockContext context, Block block) {
   if (block is EmbedBlock && block.type == EmbedBlock.unsupported) {
     return Text(
-      'Unsupported content',
+      context.strings.unsupported,
       style: context.theme.mutedStyle.copyWith(
         fontSize: MediaQuery.textScalerOf(context.buildContext)
             .scale(context.theme.mutedStyle.fontSize ?? 12),
@@ -84,7 +88,7 @@ Widget _listItem(TagflowBlockContext context, ListItem item) {
   final theme = context.theme;
   final list = context.parent;
   final items = list is ListBlock ? list.items : [item];
-  final index = items.indexWhere((other) => identical(other, item));
+  final index = items.indexWhere((other) => other.id == item.id);
   final position = index < 0 ? 0 : index;
   final ordered = list is ListBlock && list.ordered;
   final start = list is ListBlock ? list.start : 1;
@@ -102,12 +106,13 @@ Widget _listItem(TagflowBlockContext context, ListItem item) {
           color: theme.linkStyle.color ?? style.color ?? theme.dividerColor,
           size: MediaQuery.textScalerOf(context.buildContext)
               .scale(style.fontSize ?? 16),
+          lineHeight: style.height ?? 1.2,
         );
 
   final onTask = context.onTask;
   final toggle = checked == null || onTask == null ? null : () => onTask(item);
   final semantic = Semantics(
-    label: 'Item ${position + 1} of ${items.length}',
+    label: context.strings.listItem(position + 1, items.length),
     checked: checked,
     onTap: toggle,
     excludeSemantics: true,
@@ -124,7 +129,16 @@ Widget _listItem(TagflowBlockContext context, ListItem item) {
           child: semantic,
         ),
       ),
-      Expanded(child: context.renderAll(item.children)),
+      Expanded(
+        child: stackBlocks(
+          item.children,
+          context.render,
+          // A nested list continues its item, as close as items are.
+          space: (above, below) => below is ListBlock
+              ? theme.blockSpacing / 3
+              : theme.spaceBetween(above, below),
+        ),
+      ),
     ],
   );
   return Semantics(
@@ -145,9 +159,8 @@ Widget _listItem(TagflowBlockContext context, ListItem item) {
 
 Widget _callout(TagflowBlockContext context, CalloutBlock callout) {
   final color = context.theme.calloutColor(callout.tone);
-  final name = callout.tone.name;
   final title = callout.title.isEmpty
-      ? [Span(name[0].toUpperCase() + name.substring(1))]
+      ? [Span(context.strings.callout(callout.tone))]
       : callout.title;
   return Container(
     padding: const EdgeInsets.all(12),
@@ -187,7 +200,7 @@ Widget _code(TagflowBlockContext context, CodeBlock code) {
 /// sideways when it is wider than the page.
 Widget _math(TagflowBlockContext context, MathBlock math) => Semantics(
   container: true,
-  label: 'Math, ${math.tex}',
+  label: context.strings.math(math.tex),
   excludeSemantics: true,
   child: Center(
     heightFactor: 1,
@@ -205,15 +218,19 @@ class _Checkbox extends StatelessWidget {
     required this.checked,
     required this.color,
     required this.size,
+    required this.lineHeight,
   });
 
   final bool checked;
   final Color color;
   final double size;
 
+  /// The height of the first line of text, as a multiple of [size].
+  final double lineHeight;
+
   @override
   Widget build(BuildContext context) => Padding(
-    padding: EdgeInsets.only(top: size * 0.2),
+    padding: EdgeInsets.only(top: math.max(0, size * (lineHeight - 1) / 2)),
     child: Align(
       alignment: AlignmentDirectional.topStart,
       child: Container(
@@ -300,6 +317,7 @@ class TagflowDisclosure extends StatefulWidget {
     this.initiallyExpanded = false,
     this.expanded,
     this.onExpandedChanged,
+    this.color,
     super.key,
   });
 
@@ -317,6 +335,10 @@ class TagflowDisclosure extends StatefulWidget {
 
   /// Called with the new open state when the reader toggles it.
   final ValueChanged<bool>? onExpandedChanged;
+
+  /// The color of the chevron. Defaults to the muted color of
+  /// [TagflowTheme.of].
+  final Color? color;
 
   @override
   State<TagflowDisclosure> createState() => _DisclosureState();
@@ -338,7 +360,7 @@ class _DisclosureState extends State<TagflowDisclosure> {
     final duration = MediaQuery.disableAnimationsOf(context)
         ? Duration.zero
         : const Duration(milliseconds: 200);
-    final color = DefaultTextStyle.of(context).style.color;
+    final color = widget.color ?? TagflowTheme.of(context).mutedStyle.color;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [

@@ -99,6 +99,17 @@ abstract interface class Highlighter {
   List<CodeToken> highlight(String code, {String? language});
 }
 
+/// A highlighter that leaves all code plain, to turn highlighting off.
+final class PlainHighlighter implements Highlighter {
+  /// Creates the highlighter.
+  const PlainHighlighter();
+
+  @override
+  List<CodeToken> highlight(String code, {String? language}) => [
+    if (code.isNotEmpty) CodeToken(code, TokenKind.plain),
+  ];
+}
+
 /// A fast highlighter for the languages people paste most, built in so
 /// code blocks are highlighted with no setup.
 ///

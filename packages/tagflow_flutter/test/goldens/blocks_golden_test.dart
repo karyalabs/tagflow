@@ -136,7 +136,12 @@ void main() {
             child: Padding(
               padding: const EdgeInsets.all(16),
               child: TagflowView(
-                theme: TagflowTheme.fallback(brightness: brightness),
+                theme: TagflowTheme.from(
+                  body: const TextStyle(fontFamily: 'Roboto'),
+                  palette: brightness == Brightness.dark
+                      ? TagflowPalette.dark
+                      : TagflowPalette.light,
+                ),
                 document: _document,
               ),
             ),

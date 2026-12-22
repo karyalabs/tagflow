@@ -15,79 +15,106 @@ streamed through `MarkdownStream`, an HTML article under the content
 policy, and the keyboard reader from `tagflow_kata`. Run it with
 `flutter run` in `example/`.
 
-- **Registry.** `TagflowRegistry` decides which widget renders each block:
-  app overrides, then extensions (such as a tables or charts package), then
-  the built-ins, then a fallback. Builders render children through the same
-  registry, so the order holds at every depth.
+## Set up once
 
-  ```dart
-  final registry = const TagflowRegistry()
-      .override<HeadingBlock>((context, block) => MyHeading(block))
-      .withEmbeds({'acme.chart@1': (context, block) => MyChart(block)});
-  ```
+`TagflowScope` decides how every view below it renders. All of it is
+optional, and scopes nest:
 
-- **Theme.** `TagflowTheme` holds typed tokens and depends on no design
-  system. Pass one to the view, put one above many views with
-  `TagflowThemeScope`, or let the view use `TagflowTheme.fallback` for the
-  platform's brightness. Map your own Material, Cupertino or custom tokens
-  onto it.
-- **Code.** Code blocks are syntax highlighted (with the
-  `BuiltInHighlighter` from `package:tagflow/code.dart`), colored by
-  `TagflowTheme.codeTheme`, and have a header with their language and a
-  Copy button. Long lines scroll sideways.
+```dart
+TagflowScope(
+  theme: TagflowTheme.from(palette: TagflowPalette.dark),
+  registry: tagflowMath, // typeset math, from package:tagflow_math
+  imageResolver: (url) => CachedNetworkImageProvider('$url'),
+  strings: const MyTranslations(),
+  child: const MyApp(),
+)
+```
 
-  ```dart
-  TagflowView(
-    document: document,
-    highlighter: myHighlighter, // or null to turn highlighting off
-    onCopyCode: (block) => showCopiedToast(), // replaces the clipboard copy
-    theme: TagflowTheme.fallback().copyWith(
-      codeTheme: TagflowCodeTheme.light.merge({
-        TokenKind.comment: const TextStyle(fontStyle: FontStyle.italic),
-      }),
+What differs from view to view stays on the view: `onLink`, `onTask`,
+`onImage`, `onCopyCode` and `selectable`.
+
+## Theme
+
+A theme needs only what makes your typography yours. Heading sizes, code,
+captions and spacing follow from it:
+
+```dart
+TagflowTheme.from(
+  body: const TextStyle(fontFamily: 'Literata', fontSize: 18, height: 1.6),
+  heading: const TextStyle(fontFamily: 'Inter', letterSpacing: -0.4),
+  palette: TagflowPalette.light.copyWith(accent: brand),
+)
+```
+
+Every token is also a plain field, so `copyWith` changes any one of them.
+The package depends on no design system: it uses the widgets library alone,
+and without a theme it follows the ambient `DefaultTextStyle` and the
+platform's brightness.
+
+## Change what renders
+
+`TagflowRegistry` decides which widget renders each block: your overrides,
+then extensions, then the built-ins, then a fallback. The order holds at
+every depth.
+
+```dart
+final registry = const TagflowRegistry()
+    .override<HeadingBlock>((context, block) => MyHeading(block))
+    .withEmbeds({'acme.chart@1': (context, block) => MyChart(block)})
+    .overrideSpans(
+      (context, span, style) => span.link?.scheme == 'user'
+          ? WidgetSpan(child: UserChip(span.text))
+          : null, // everything else renders as usual
+    )
+    .decorate((context, block, child) => Commentable(block.id, child: child))
+    .extend(tagflowMath);
+```
+
+Build on the default instead of starting over: `context.builtIn(block)`
+renders it, and `TagflowCodeBlock` and `TagflowDisclosure` are public.
+
+## Stream an answer
+
+```dart
+final stream = MarkdownStream();
+answer.listen(stream.add, onDone: stream.close);
+
+TagflowStreamView(updates: stream.updates)
+```
+
+Text shows formatted from its first character, new blocks fade in (unless
+the platform asks for reduced motion), and an update rebuilds only the
+blocks it touches.
+
+## Long documents
+
+`TagflowSliver` builds only the blocks in view, next to your own slivers:
+
+```dart
+CustomScrollView(
+  slivers: [
+    SliverPadding(
+      padding: const EdgeInsets.all(16),
+      sliver: TagflowSliver(document: document, onLink: launchUrl),
     ),
-  )
-  ```
+  ],
+)
+```
 
-  `TagflowCodeBlock` is public, so a registry override can reuse it.
-- **Math.** Without a TeX renderer, a `MathBlock` shows its source as
-  centered code and inline math uses the inline code style. Override
-  `MathBlock` in the registry to typeset it.
-- **Semantics.** Headings carry their level, list items their position,
-  task items their checked state, images their alt text, links link
-  semantics and disclosures their expanded state.
-- **Long documents.** `TagflowSliver` builds only the blocks in view. Put
-  it in a `CustomScrollView` with your own slivers:
+## What you get
 
-  ```dart
-  CustomScrollView(
-    slivers: [
-      SliverPadding(
-        padding: const EdgeInsets.all(16),
-        sliver: TagflowSliver(document: document, onLink: launchUrl),
-      ),
-    ],
-  )
-  ```
-
-- **Images.** Images scale down to the screen width, keep their aspect
-  ratio and show their alt text while loading. `onImage` reports taps (for
-  a full-screen viewer), and `imageResolver` loads them your way:
-
-  ```dart
-  TagflowView(
-    document: document,
-    onImage: (image) => openViewer(image.url),
-    imageResolver: (url) => CachedNetworkImageProvider(url.toString()),
-  )
-  ```
-
-  To replace the image widget entirely, override `ImageBlock` in the
-  registry.
-- **Tables.** Wide tables scroll sideways instead of squeezing, with
-  columns sized to their content and bold header cells.
-- **Streaming.** `TagflowStreamView` fades in new blocks as an answer
-  streams in, and skips the fade when the platform asks for reduced
-  motion.
-- **State.** Each block is keyed by its id, so a document update rebuilds only
-  what changed and keeps state such as an open disclosure.
+- **Code** is highlighted in about twenty languages, with a language label
+  and a Copy button. `TagflowTheme.codeTheme` sets the colors,
+  `TagflowScope.highlighter` the highlighter (`PlainHighlighter` turns it
+  off).
+- **Tables** size columns to their content and scroll sideways when they
+  are too wide.
+- **Images** scale to fit, keep their aspect ratio, and show their alt text
+  while loading.
+- **Tasks** can be checked: `onTask` reports the item, and
+  `document.edit((e) => e.toggleTask(item.id))` makes the change.
+- **State** such as an open disclosure survives updates, since every block
+  is keyed by its id.
+- **Semantics** cover headings and their level, list positions, checked
+  tasks, links, images, tables and expanded disclosures. Translate the
+  words with `TagflowStrings`.

@@ -10,15 +10,17 @@ final _block = CodeBlock(id: 'c', text: 'final x = 1;', language: 'dart');
 Future<void> _pump(
   WidgetTester tester, {
   ValueChanged<CodeBlock>? onCopyCode,
-  Highlighter? highlighter = const BuiltInHighlighter(),
+  Highlighter? highlighter,
 }) => tester.pumpWidget(
   WidgetsApp(
     color: const Color(0xFFFFFFFF),
-    builder: (context, _) => TagflowView(
-      document: TagflowDocument(blocks: [_block]),
-      theme: TagflowTheme.fallback(),
-      onCopyCode: onCopyCode,
+    builder: (context, _) => TagflowScope(
+      theme: TagflowTheme.from(),
       highlighter: highlighter,
+      child: TagflowView(
+        document: TagflowDocument(blocks: [_block]),
+        onCopyCode: onCopyCode,
+      ),
     ),
   ),
 );
@@ -91,7 +93,7 @@ void main() {
     await _pump(tester);
     expect(_styleOf(tester, 'final')?.color, keyword.color);
 
-    await _pump(tester, highlighter: null);
+    await _pump(tester, highlighter: const PlainHighlighter());
     expect(_styleOf(tester, 'final'), isNull);
   });
 }

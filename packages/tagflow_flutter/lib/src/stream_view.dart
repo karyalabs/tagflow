@@ -1,5 +1,4 @@
 import 'package:flutter/widgets.dart';
-import 'package:tagflow/code.dart' show BuiltInHighlighter, Highlighter;
 import 'package:tagflow/tagflow.dart'
     show CodeBlock, DocumentUpdate, ImageBlock, ListItem, TagflowDocument;
 import 'package:tagflow_flutter/src/block_context.dart';
@@ -28,14 +27,12 @@ class TagflowStreamView extends StatelessWidget {
   const TagflowStreamView({
     required this.updates,
     this.initial,
-    this.registry = const TagflowRegistry(),
+    this.registry,
     this.theme,
     this.onLink,
     this.onTask,
     this.onImage,
-    this.imageResolver,
     this.selectable = false,
-    this.highlighter = const BuiltInHighlighter(),
     this.onCopyCode,
     super.key,
   });
@@ -47,7 +44,7 @@ class TagflowStreamView extends StatelessWidget {
   final TagflowDocument? initial;
 
   /// See [TagflowView.registry].
-  final TagflowRegistry registry;
+  final TagflowRegistry? registry;
 
   /// See [TagflowView.theme].
   final TagflowTheme? theme;
@@ -61,28 +58,21 @@ class TagflowStreamView extends StatelessWidget {
   /// See [TagflowView.onImage].
   final ValueChanged<ImageBlock>? onImage;
 
-  /// See [TagflowView.imageResolver].
-  final TagflowImageResolver? imageResolver;
-
   /// See [TagflowView.selectable].
   final bool selectable;
-
-  /// See [TagflowView.highlighter].
-  final Highlighter? highlighter;
 
   /// See [TagflowView.onCopyCode].
   final ValueChanged<CodeBlock>? onCopyCode;
 
   @override
   Widget build(BuildContext context) {
-    final scope = ViewScope(
+    final scope = ViewScope.of(
+      context,
       registry: registry,
-      theme: theme ?? TagflowTheme.of(context),
+      theme: theme,
       onLink: onLink,
       onTask: onTask,
       onImage: onImage,
-      imageResolver: imageResolver,
-      highlighter: highlighter,
       onCopyCode: onCopyCode,
     );
     return StreamBuilder<DocumentUpdate>(
