@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- A [migration guide](../../docs/migrating-to-1.0.md) for apps on `0.0.x` and
+  `1.0.0-beta`.
 - Math is part of the model. `Mark.math` marks a span whose text is TeX
   source, and `MathBlock(id, tex)` is display math (`{"type": "math",
   "tex": ...}` in JSON); build them with `math('x^2')` and

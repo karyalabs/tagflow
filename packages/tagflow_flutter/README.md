@@ -2,6 +2,10 @@
 
 Renders [`tagflow`](../tagflow) documents as native Flutter widgets.
 
+> Do you use the `Tagflow` widget from `tagflow` `0.0.x` or `1.0.0-beta`? This
+> package replaces it, and `tagflow_table`. See
+> [Migrating to tagflow 1.0](../../docs/migrating-to-1.0.md).
+
 ```dart
 TagflowView(
   document: document,

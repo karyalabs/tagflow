@@ -10,7 +10,9 @@ validate and send documents without Flutter. Render them with
 [`tagflow_flutter`](../tagflow_flutter).
 
 > This is the `1.0` rebuild, in development on the `rebuild` branch. The
-> `0.0.x` HTML renderer stays on the `stable` branch.
+> `0.0.x` HTML renderer stays on the `stable` branch. To move from `0.0.x` or
+> `1.0.0-beta`, see
+> [Migrating to tagflow 1.0](../../docs/migrating-to-1.0.md).
 
 ## Building documents
 

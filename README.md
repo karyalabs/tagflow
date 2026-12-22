@@ -12,6 +12,10 @@
 
 > **Rebuild in progress.** This branch is the ground-up `1.0` rebuild. If you
 > use `0.0.x`, follow the [stable branch](https://github.com/karyalabs/tagflow/tree/stable).
+>
+> Coming from `0.0.x` or `1.0.0-beta`? Read
+> [Migrating to tagflow 1.0](docs/migrating-to-1.0.md): when to move, how to
+> install from git, and what changes. On the beta, pin the exact version now.
 
 ## Packages
 
