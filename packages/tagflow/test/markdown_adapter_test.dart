@@ -6,6 +6,8 @@ List<Block> parse(
   ContentPolicy policy = const ContentPolicy(),
 ]) => MarkdownAdapter(policy: policy).parse(markdown).blocks;
 
+Span tex(String source) => Span(source, marks: const {Mark.math});
+
 void main() {
   final cases = <String, (String, List<Block>)>{
     'heading': (
@@ -297,6 +299,100 @@ void main() {
       in cases.entries) {
     test('should parse $name', () => expect(parse(markdown), expected));
   }
+
+  group('math', () {
+    ParagraphBlock p(List<Span> spans) =>
+        ParagraphBlock(id: 'b0', spans: spans);
+    final cases = <String, List<Block>>{
+      r'$a_1*b_2*$, \(\{c\_d\}\) and $`e$f`$': [
+        p([
+          tex('a_1*b_2*'),
+          Span(', '),
+          tex(r'\{c\_d\}'),
+          Span(' and '),
+          tex(r'e$f'),
+        ]),
+      ],
+      r'**$x$**$a$$b$ $n$th [$\$5$](https://x.dev)': [
+        p([
+          Span('x', marks: const {Mark.strong, Mark.math}),
+          tex('a'),
+          tex('b'),
+          Span(' '),
+          tex('n'),
+          Span('th '),
+          Span(
+            r'\$5',
+            marks: const {Mark.math},
+            link: Uri.parse('https://x.dev'),
+          ),
+        ]),
+      ],
+      r'\$x$ is $5 or $10, US$5-$10, $ x $, $PATH or `$HOME`, $$ to $$$.': [
+        p([
+          Span(r'$x$ is $5 or $10, US$5-$10, $ x $, $PATH or '),
+          Span(r'$HOME', marks: const {Mark.code}),
+          Span(r', $$ to $$$.'),
+        ]),
+      ],
+      r'see \[1\], \[a b\](x), \(y': [
+        p([Span('see [1], [a b](x), (y')]),
+      ],
+      '\$a\nb\$ \$c\\ \$ z': [
+        p([tex('a b'), Span(' '), tex(r'c\ '), Span(' z')]),
+      ],
+      r'so $$x$$ and \[y+1\].': [
+        p([Span('so')]),
+        MathBlock(id: 'b0.1', tex: 'x'),
+        ParagraphBlock(id: 'b0.2', spans: [Span('and')]),
+        MathBlock(id: 'b0.3', tex: 'y+1'),
+        ParagraphBlock(id: 'b0.4', spans: [Span('.')]),
+      ],
+      'where\n\$\$\na \\\\\n=\n- b\n\$\$\nand\n\\[ c \\]': [
+        p([Span('where')]),
+        MathBlock(id: 'b1', tex: 'a \\\\\n=\n- b'),
+        ParagraphBlock(id: 'b2', spans: [Span('and')]),
+        MathBlock(id: 'b3', tex: 'c'),
+      ],
+      '\$\$\nunclosed\n\n```math\nx\n\ny\n```': [
+        p([Span(r'$$ unclosed')]),
+        MathBlock(id: 'b1', tex: 'x\n\ny'),
+      ],
+      r'# $a$ and $$b$$': [
+        HeadingBlock(
+          id: 'b0',
+          level: 1,
+          spans: [tex('a'), Span(' and '), tex('b')],
+        ),
+      ],
+    };
+    for (final MapEntry(key: markdown, value: expected) in cases.entries) {
+      test(
+        'should read ${markdown.replaceAll('\n', r'\n')}',
+        () => expect(parse(markdown), expected),
+      );
+    }
+
+    test('should stay text when turned off', () {
+      const adapter = MarkdownAdapter(math: false);
+      expect(adapter.parse('\$a\$ \\(b\\)\n\n```math\nx\n```').blocks, [
+        p([Span(r'$a$ (b)')]),
+        CodeBlock(id: 'b1', text: 'x', language: 'math'),
+      ]);
+    });
+
+    test('should read thousands of unclosed openers in linear time', () {
+      final clock = Stopwatch()..start();
+      for (final opener in [
+        r'$', r'$a ', r'$$a ', r'\(', r'\[a ', r'\[a\](', r'$`', //
+        '\$\$a\n', '\\[a\n',
+      ]) {
+        expect(parse(opener * 20000), isNotEmpty);
+      }
+      // Quadratic parsing takes minutes here.
+      expect(clock.elapsed, lessThan(const Duration(seconds: 20)));
+    });
+  });
 
   test('should keep the text of a rejected javascript: link', () {
     expect(parse('[click](javascript:alert(1)) me'), [

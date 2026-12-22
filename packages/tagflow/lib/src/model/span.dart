@@ -27,13 +27,21 @@ enum Mark {
 
   /// Subscript, such as a chemical formula.
   subscript,
+
+  /// Inline math: the span's text is TeX source, such as `x^2`, without
+  /// delimiters.
+  ///
+  /// The other marks and the link apply to the math as a whole, except that
+  /// [code] adds nothing to it. Text next to it with the same marks stays
+  /// in a span of its own, since `a` and `b` are not the formula `ab`.
+  math,
 }
 
 /// A run of text with the same marks and link.
 ///
 /// Spans never nest. A block that holds text holds a flat list of spans, the
 /// way Portable Text and ProseMirror model inline content. A line break is a
-/// `\n` inside [text].
+/// `\n` inside [text], except in [Mark.math], where it is a TeX space.
 @immutable
 final class Span {
   /// Creates a span of [text] with optional [marks] and [link].

@@ -132,6 +132,7 @@ List<Span> _ownSpans(Block block) => switch (block) {
   ListItem() ||
   QuoteBlock() ||
   CodeBlock() ||
+  MathBlock() ||
   ImageBlock() ||
   DividerBlock() ||
   TableBlock() ||
@@ -139,6 +140,9 @@ List<Span> _ownSpans(Block block) => switch (block) {
 };
 
 final _word = RegExp(r'\S+');
+
+/// Stands in for inline math while counting words.
+const _mathWord = '\uFFFC';
 
 /// Reads what a document holds: its outline, tasks, links and length.
 ///
@@ -201,11 +205,18 @@ extension TagflowDocumentQueries on TagflowDocument {
   }
 
   /// How many words the document's text holds: paragraphs, headings,
-  /// callout titles and disclosure summaries, wherever they are. Code, image
-  /// descriptions and embed data do not count.
-  int get wordCount => allBlocks.fold(
-    0,
-    (count, block) =>
-        count + _word.allMatches(plainText(_ownSpans(block))).length,
-  );
+  /// callout titles and disclosure summaries, wherever they are. Code blocks,
+  /// math, image descriptions and embed data do not count.
+  int get wordCount => allBlocks.fold(0, (count, block) {
+    final text = [
+      for (final span in _ownSpans(block))
+        if (span.has(Mark.math)) _mathWord else span.text,
+    ].join();
+    // What touches the math, such as a comma, is not a word either.
+    return count +
+        _word
+            .allMatches(text)
+            .where((word) => !word[0]!.contains(_mathWord))
+            .length;
+  });
 }

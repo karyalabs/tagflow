@@ -42,6 +42,10 @@ void main() {
           '</pre><pre>plain<br>lines</pre><hr>'
           '<img src="https://a.dev/c.png" alt="A &quot;cat&quot;" width="20"'
           ' height="10.5">',
+      'math':
+          r'<p>a <b><span class="math math-inline">\(x &lt; y\)</span></b>'
+          r'<span class="math math-inline">\(z\)</span></p>'
+          '<div class="math math-display" id="eq">\\[a\n&amp; b\\]</div>',
       'tables':
           '<table><thead><tr><th>a</th><th align="center">b</th>'
           '<th style="text-align: right">c</th></tr></thead><tbody><tr>'
@@ -127,6 +131,27 @@ void main() {
       '<aside class="callout callout-note">\n<p>n</p>\n</aside>\n'
       '<div data-tagflow-embed="acme.map" '
       'data-tagflow-attributes="{&quot;q&quot;:&quot;&#39;&quot;}"></div>\n',
+    );
+  });
+
+  test('should write math the way MathJax and KaTeX find it', () {
+    final document = TagflowDocument(
+      blocks: [
+        ParagraphBlock(
+          id: 'b0',
+          spans: [
+            Span('a<b', marks: const {Mark.math, Mark.code, Mark.strong}),
+          ],
+        ),
+        MathBlock(id: 'b1', tex: 'x'),
+      ],
+    );
+    expect(
+      const HtmlWriter().write(document),
+      r'<p><strong><span class="math math-inline">\(a&lt;b\)</span></strong>'
+      '</p>\n'
+      r'<div class="math math-display">\[x\]</div>'
+      '\n',
     );
   });
 

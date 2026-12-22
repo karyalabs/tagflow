@@ -12,6 +12,7 @@ void main() {
           Span('plain '),
           Span('bold', marks: const {Mark.strong}),
           Span('link', link: Uri.parse('https://example.com')),
+          Span('x^2', marks: const {Mark.math}),
         ],
       ),
       ListBlock(
@@ -44,6 +45,7 @@ void main() {
         initiallyExpanded: true,
         children: [CodeBlock(id: 'code', text: 'x = 1', language: 'dart')],
       ),
+      MathBlock(id: 'm', tex: r'\frac{a}{b}'),
       ImageBlock(id: 'img', url: Uri.parse('https://e.com/a.png'), alt: 'A'),
       TableBlock(
         id: 't',

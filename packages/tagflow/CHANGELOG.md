@@ -2,6 +2,21 @@
 
 ## Unreleased
 
+- Math is part of the model. `Mark.math` marks a span whose text is TeX
+  source, and `MathBlock(id, tex)` is display math (`{"type": "math",
+  "tex": ...}` in JSON); build them with `math('x^2')` and
+  `mathBlock('...')`. An exhaustive `switch` over `Block` or `Mark` needs a
+  case for each.
+  - `MarkdownAdapter` reads `$...$`, `` $`...`$ ``, `$$...$$`, `\(...\)`,
+    `\[...\]` and ```` ```math ```` fences, keeping the TeX verbatim, and
+    leaves prices such as `$5 and $10` as text. `math: false` turns it off.
+  - `MarkdownWriter` writes math that reads back the same and escapes a
+    literal `$` only where it would open math. It no longer escapes `]`,
+    and table cells keep their images and display math, and bars in code.
+  - `HtmlWriter` writes `<span class="math math-inline">\(...\)</span>` and
+    `<div class="math math-display">\[...\]</div>`. `HtmlAdapter` reads
+    those, pandoc's, KaTeX output, MathML with a TeX annotation and
+    MathJax 2 scripts.
 - `package:tagflow/build.dart` builds documents without hand-written ids:
   `doc([...])` with `paragraph`, `heading`, `bullets`, `numbered`, `item`,
   `task`, `quote`, `callout`, `disclosure`, `codeBlock`, `image`,

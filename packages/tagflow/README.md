@@ -2,7 +2,7 @@
 
 A typed rich content document for Dart. Content is an immutable list of
 blocks (paragraphs, headings, lists, quotes, callouts, disclosures, code,
-images, tables, dividers and namespaced embeds), each with a stable id. Text
+math, images, tables, dividers and namespaced embeds), each with a stable id. Text
 is a flat list of spans with marks and links.
 
 `tagflow` is pure Dart, so servers, CLIs and model pipelines can build,
@@ -122,6 +122,33 @@ final withUrls = const PlainTextWriter(includeLinkUrls: true).write(document);
 `MarkdownStream` parses Markdown as it arrives, for example from a model. It
 re-parses only the open tail, so finished blocks keep their ids and never
 change.
+
+## Math
+
+Math is TeX source in the model: a span with `Mark.math` inside text, and a
+`MathBlock` on its own line.
+
+```dart
+doc([
+  paragraph(['Mass is energy: ', math('E = mc^2'), '.']),
+  mathBlock(r'\int_0^1 x^2 \, dx = \frac{1}{3}'),
+]);
+```
+
+`MarkdownAdapter` reads every form that models and docs use, and keeps the
+TeX as written (a line break inside inline math becomes a space):
+
+| Markdown | Becomes |
+| --- | --- |
+| `$x^2$`, `` $`x^2`$ ``, `\(x^2\)` | a span with `Mark.math` |
+| `$$x^2$$`, `\[x^2\]` (on one line or several), a ```` ```math ```` fence | a `MathBlock` |
+
+Dollars follow pandoc's rules, so `$5 and $10` stays text and `\$` is always
+a dollar. For text full of dollars that never holds math, use
+`MarkdownAdapter(math: false)`. In HTML, math is written as
+`<span class="math math-inline">\(...\)</span>` and
+`<div class="math math-display">\[...\]</div>` for MathJax or KaTeX to
+typeset, and KaTeX output is read back as its TeX.
 
 ## JSON
 

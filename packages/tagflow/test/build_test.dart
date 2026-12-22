@@ -63,12 +63,14 @@ void main() {
       spans([
         'Read ',
         link(bold(['the ', italic('docs')]), '$url'),
+        bold(math('x^2')),
         '',
       ]),
       [
         Span('Read '),
         Span('the ', marks: const {Mark.strong}, link: url),
         Span('docs', marks: const {Mark.strong, Mark.emphasis}, link: url),
+        Span('x^2', marks: const {Mark.strong, Mark.math}),
       ],
     );
   });
@@ -113,6 +115,7 @@ void main() {
       callout(CalloutTone.tip, 'Body', title: 'Tip'),
       disclosure('More', [paragraph('hidden')], expanded: true),
       image('https://example.com/a.png', alt: 'A'),
+      mathBlock('x^2'),
       divider(),
       embed('acme.chart@1', attributes: {'n': 1}),
     ]);
@@ -121,6 +124,7 @@ void main() {
       CalloutBlock,
       DisclosureBlock,
       ImageBlock,
+      MathBlock,
       DividerBlock,
       EmbedBlock,
     ]);

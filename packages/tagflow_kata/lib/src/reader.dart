@@ -63,12 +63,12 @@ final class DisclosureTarget extends TagflowTarget {
   final bool expanded;
 }
 
-/// The copy button of a code block.
+/// The copy button of a code block, or the TeX source of display math.
 final class CopyTarget extends TagflowTarget {
   /// Creates the copy stop for [text].
-  const CopyTarget(this.text) : super(id: 'copy', label: 'Copy code');
+  const CopyTarget(this.text, {super.label = 'Copy code'}) : super(id: 'copy');
 
-  /// The code to copy.
+  /// The code or TeX to copy.
   final String text;
 }
 
@@ -282,11 +282,11 @@ ChoiceGroup _group(ReadingUnit unit) => ChoiceGroup(
 
 /// The reading units of [document], in reading order.
 ///
-/// Text blocks, list items, code, images with alt text, tables, callout
-/// titles and disclosure summaries are units. Quotes, callouts and lists
-/// are read through to their children. Dividers, decorative images and
-/// embeds are skipped. Children of a disclosure count only when its id is
-/// in [expanded].
+/// Text blocks, list items, code, display math, images with alt text,
+/// tables, callout titles and disclosure summaries are units. Quotes,
+/// callouts and lists are read through to their children. Dividers,
+/// decorative images and embeds are skipped. Children of a disclosure count
+/// only when its id is in [expanded].
 List<ReadingUnit> readingUnits(
   TagflowDocument document, {
   Set<String> expanded = const {},
@@ -357,6 +357,16 @@ List<ReadingUnit> readingUnits(
                   ].join(', '),
                 ),
                 CopyTarget(text),
+              ],
+            ),
+          );
+        case MathBlock(:final id, :final tex):
+          units.add(
+            ReadingUnit(
+              id: id,
+              targets: [
+                ReadTarget(label: 'Math, $tex'),
+                CopyTarget(tex, label: 'Copy math'),
               ],
             ),
           );

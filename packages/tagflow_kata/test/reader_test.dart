@@ -6,7 +6,7 @@ import 'package:tagflow/tagflow.dart';
 import 'package:tagflow_kata/tagflow_kata.dart';
 
 TagflowDocument _document() {
-  final parsed = const MarkdownAdapter().parse('''
+  final parsed = const MarkdownAdapter().parse(r'''
 # Notes
 
 See [the docs](https://example.com) or [mail](mailto:a@b.c).
@@ -17,6 +17,10 @@ See [the docs](https://example.com) or [mail](mailto:a@b.c).
 ```dart
 main() {}
 ```
+
+$$
+x^2
+$$
 ''');
   return TagflowDocument(
     blocks: [
@@ -50,6 +54,7 @@ void main() {
           ['Item 1 of 2, Ship it', 'Checkbox, not checked'],
           ['Item 2 of 2, Write it', 'Checkbox, checked'],
           ['Code, dart, 1 line', 'Copy code'],
+          ['Math, x^2', 'Copy math'],
           ['More', 'Expand'],
         ],
       );
@@ -112,7 +117,7 @@ void main() {
         ),
       ),
     );
-    for (var i = 0; i < 5; i++) {
+    for (var i = 0; i < 6; i++) {
       await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
     }
     await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);

@@ -1,6 +1,7 @@
 import 'package:collection/collection.dart';
 import 'package:markdown/markdown.dart' as md;
 import 'package:meta/meta.dart';
+import 'package:tagflow/src/adapters/math.dart';
 import 'package:tagflow/src/model/blocks.dart';
 import 'package:tagflow/src/model/document.dart';
 import 'package:tagflow/src/model/span.dart';
@@ -62,6 +63,7 @@ const _blockTags = {
   'section',
   _rawBlockTag,
   _detailsTag,
+  mathBlockTag,
 };
 
 const _tones = {
@@ -84,6 +86,19 @@ const _tones = {
 /// Footnote references become superscript numbers, and the definitions an
 /// ordered list at the end of the document.
 ///
+/// Math is read as TeX unless [math] is off, with nothing inside it taken
+/// for Markdown:
+///
+/// - `$...$`, `` $`...`$ `` and `\(...\)` become spans with [Mark.math];
+/// - `$$...$$`, `\[...\]` and fenced code in the language `math` become a
+///   [MathBlock], which splits the paragraph around it as an image does. In
+///   a heading they become a span.
+///
+/// As in pandoc, `$...$` is math only with no space inside the dollars and
+/// no digit after them, so `$5 and $10` stays text, as does `\$`. A `\[...\]`
+/// in a line of text that holds a single word or is followed by `(`, such
+/// as `\[1\]`, stays an escaped bracket.
+///
 /// Raw HTML is read where Markdown authors and models commonly use it:
 ///
 /// - `<details>` and `<summary>` become a [DisclosureBlock], with the
@@ -105,11 +120,20 @@ const _tones = {
 /// blocks, which is what `MarkdownStream` relies on.
 @immutable
 final class MarkdownAdapter {
-  /// Creates a Markdown adapter that applies [policy].
-  const MarkdownAdapter({this.policy = const ContentPolicy()});
+  /// Creates a Markdown adapter that applies [policy] and reads [math].
+  const MarkdownAdapter({
+    this.policy = const ContentPolicy(),
+    this.math = true,
+  });
 
   /// The policy applied to links, images, raw HTML and document size.
   final ContentPolicy policy;
+
+  /// Whether TeX between math delimiters becomes math.
+  ///
+  /// Turn it off for text that was not written with math in mind and is
+  /// full of dollars, such as product copy from a CMS.
+  final bool math;
 
   /// Parses [markdown] into a document at revision 0.
   TagflowDocument parse(String markdown) => TagflowDocument(
@@ -131,10 +155,10 @@ List<List<Block>> parseMarkdownBlocks(
   int firstIndex = 0,
   int usedBlocks = 0,
 }) {
-  final nodes = _document().parse(markdown);
-  final builder = _Builder(adapter.policy, usedBlocks);
+  final builder = _Builder(adapter, usedBlocks);
+  final nodes = builder.document().parse(markdown);
   return [
-    for (final (index, group) in _foldDetails(_blockNodes(nodes)).indexed)
+    for (final (index, group) in builder.fold(_blockNodes(nodes)).indexed)
       List.unmodifiable([
         // An HTML block that holds several elements numbers them.
         for (final (part, node) in group.indexed)
@@ -149,10 +173,21 @@ List<List<Block>> parseMarkdownBlocks(
   ];
 }
 
-md.Document _document() => md.Document(
+md.Document _document({required bool math}) => md.Document(
   extensionSet: md.ExtensionSet.gitHubFlavored,
-  blockSyntaxes: const [md.AlertBlockSyntax(), _RawHtmlBlockSyntax()],
-  inlineSyntaxes: [_RawInlineHtmlSyntax()],
+  blockSyntaxes: [
+    if (math)
+      for (final delimiter in MathDelimiter.values)
+        if (delimiter.isDisplay) MathBlockSyntax(delimiter),
+    const md.AlertBlockSyntax(),
+    const _RawHtmlBlockSyntax(),
+  ],
+  inlineSyntaxes: [
+    // Before everything else, so that TeX is never read as Markdown.
+    if (math)
+      for (final delimiter in MathDelimiter.values) InlineMathSyntax(delimiter),
+    _RawInlineHtmlSyntax(),
+  ],
   encodeHtml: false,
 );
 
@@ -165,8 +200,11 @@ md.Document _document() => md.Document(
 /// that node adds at this level: nothing when it moved into an open
 /// details element, and more than one node when an HTML block holds more
 /// than one element. A `<details>` that is never closed runs to the end, as
-/// in a browser.
-List<List<md.Node>> _foldDetails(List<md.Node> nodes) {
+/// in a browser. [parse] reads the Markdown in a piece of an HTML block.
+List<List<md.Node>> _foldDetails(
+  List<md.Node> nodes,
+  List<md.Node> Function(String markdown) parse,
+) {
   if (!nodes.any(_hasDetails)) {
     return [
       for (final node in nodes) [node],
@@ -184,7 +222,7 @@ List<List<md.Node>> _foldDetails(List<md.Node> nodes) {
     // Adds the Markdown in a piece of a raw HTML block.
     void addMarkdown(String markdown) {
       if (markdown.trim().isEmpty) return;
-      _blockNodes(_document().parse(markdown)).forEach(add);
+      _blockNodes(parse(markdown)).forEach(add);
     }
 
     if (!_hasDetails(node)) {
@@ -244,10 +282,17 @@ List<md.Node> _blockNodes(List<md.Node> nodes) {
 }
 
 final class _Builder {
-  _Builder(this.policy, this.used);
+  _Builder(this.adapter, this.used);
 
-  final ContentPolicy policy;
+  final MarkdownAdapter adapter;
   int used;
+
+  ContentPolicy get policy => adapter.policy;
+
+  md.Document document() => _document(math: adapter.math);
+
+  List<List<md.Node>> fold(List<md.Node> nodes) =>
+      _foldDetails(nodes, (markdown) => document().parse(markdown));
 
   /// Whether a block at [depth] fits the policy limits. Counts it when so.
   bool _admit(int depth) {
@@ -263,9 +308,7 @@ final class _Builder {
   }
 
   List<Block> _children(List<md.Node> nodes, String id, int depth) => [
-    for (final (index, node) in _foldDetails(
-      _blockNodes(nodes),
-    ).flattened.indexed)
+    for (final (index, node) in fold(_blockNodes(nodes)).flattened.indexed)
       ...block(node, '$id.$index', depth + 1),
   ];
 
@@ -311,6 +354,7 @@ final class _Builder {
       'div' => [_callout(node, id, depth)],
       _detailsTag => [_details(node, id, depth)],
       'pre' => [_code(node, id)],
+      mathBlockTag => [MathBlock(id: id, tex: node.attributes[mathTex]!)],
       'hr' => [DividerBlock(id: id)],
       'table' => [_table(node, id, depth)],
       _ => const [],
@@ -362,7 +406,7 @@ final class _Builder {
     final summary = node.attributes['summary'];
     final spans = summary == null
         ? const <Span>[]
-        : _spans(_document().parseInline(summary.trim()));
+        : _spans(document().parseInline(summary.trim()));
     return DisclosureBlock(
       id: id,
       // Browsers show "Details" when there is no summary.
@@ -372,7 +416,7 @@ final class _Builder {
     );
   }
 
-  CodeBlock _code(md.Element node, String id) {
+  Block _code(md.Element node, String id) {
     final code = node.children?.whereType<md.Element>().firstOrNull;
     var text = (code ?? node).textContent;
     if (text.endsWith('\n')) text = text.substring(0, text.length - 1);
@@ -382,7 +426,9 @@ final class _Builder {
         .map((name) => name.substring('language-'.length))
         .where((name) => name.isNotEmpty)
         .firstOrNull;
-    return CodeBlock(id: id, text: text, language: language);
+    return adapter.math && language == 'math'
+        ? MathBlock(id: id, tex: trimTex(text))
+        : CodeBlock(id: id, text: text, language: language);
   }
 
   TableBlock _table(md.Element node, String id, int depth) {
@@ -421,8 +467,9 @@ final class _Builder {
   TableCell _cell(md.Element? node, String id, int depth) =>
       TableCell(children: _paragraph(node?.children ?? const [], id, depth));
 
-  /// A paragraph of [nodes], split around any images in it. The first piece
-  /// takes [id]; later pieces extend it (`$id.1`, `$id.2`, ...).
+  /// A paragraph of [nodes], split around any images and display math in
+  /// it. The first piece takes [id]; later pieces extend it (`$id.1`,
+  /// `$id.2`, ...).
   List<Block> _paragraph(List<md.Node> nodes, String id, int depth) {
     final pieces = <Object>[];
     final spans = <Span>[];
@@ -433,9 +480,9 @@ final class _Builder {
       spans.clear();
     }
 
-    _inline(nodes, const {}, null, spans, (image) {
+    _inline(nodes, const {}, null, spans, (block) {
       flush();
-      pieces.add(image);
+      pieces.add(block);
     });
     flush();
 
@@ -445,7 +492,10 @@ final class _Builder {
       if (!_admit(depth)) {
         blocks.addAll(_rejected(pieceId, depth));
       } else if (piece is md.Element) {
-        if (_image(piece, pieceId) case final image?) blocks.add(image);
+        final block = piece.tag == mathTag
+            ? MathBlock(id: pieceId, tex: piece.attributes[mathTex]!)
+            : _image(piece, pieceId);
+        if (block != null) blocks.add(block);
       } else {
         blocks.add(ParagraphBlock(id: pieceId, spans: piece as List<Span>));
       }
@@ -466,14 +516,14 @@ final class _Builder {
   }
 
   /// Appends the spans of [nodes] to [out], merging neighbours with the same
-  /// marks and link. Images go to [onImage], or become their alt text when
-  /// it is null.
+  /// marks and link, except math. Images and display math go to [onBlock];
+  /// when it is null they become their alt text and a span.
   void _inline(
     List<md.Node> nodes,
     Set<Mark> marks,
     Uri? link,
     List<Span> out,
-    void Function(md.Element image)? onImage,
+    void Function(md.Element block)? onBlock,
   ) {
     // Marks and a link opened by raw HTML tags among [nodes], which apply
     // to the siblings up to the closing tag.
@@ -492,6 +542,7 @@ final class _Builder {
       if (text.isEmpty || hidden > 0) return;
       final last = out.lastOrNull;
       if (last != null &&
+          !last.has(Mark.math) &&
           last.link == target &&
           last.marks.length == current.length &&
           last.marks.containsAll(current)) {
@@ -506,8 +557,8 @@ final class _Builder {
     }
 
     void image(md.Element node) {
-      if (onImage != null) {
-        onImage(node);
+      if (onBlock != null) {
+        onBlock(node);
       } else {
         add(node.attributes['alt'] ?? '');
       }
@@ -521,13 +572,28 @@ final class _Builder {
       if (node is! md.Element) continue;
       final children = node.children ?? const <md.Node>[];
       void nest(Set<Mark> extra, [Uri? to]) =>
-          _inline(children, {...current, ...extra}, to ?? target, out, onImage);
+          _inline(children, {...current, ...extra}, to ?? target, out, onBlock);
       final classes = node.attributes['class'] ?? '';
       switch (node.tag) {
         case 'br':
           add('\n');
         case 'img':
           image(node);
+        case mathTag:
+          final tex = node.attributes[mathTex]!;
+          if (hidden > 0) break;
+          if (onBlock != null && node.attributes.containsKey(mathDisplay)) {
+            onBlock(node);
+          } else {
+            // As in a code span, a line break in the source is a space.
+            out.add(
+              Span(
+                tex.replaceAll('\n', ' '),
+                marks: {...current, Mark.math},
+                link: target,
+              ),
+            );
+          }
         case 'input':
           // Task checkboxes are read from the list item.
           break;
@@ -611,11 +677,12 @@ Map<String, String> _attributes(String source) => {
 };
 
 /// Removes the leading and trailing whitespace of a run of [spans], keeping
-/// hard line breaks inside it.
+/// hard line breaks inside it. Math is kept as it is.
 List<Span> _trim(List<Span> spans) {
   final result = [...spans];
   while (result.isNotEmpty) {
     final first = result.first;
+    if (first.has(Mark.math)) break;
     final text = first.text.replaceFirst(RegExp(r'^[ \t]+'), '');
     if (text.isNotEmpty) {
       result[0] = Span(text, marks: first.marks, link: first.link);
@@ -625,6 +692,7 @@ List<Span> _trim(List<Span> spans) {
   }
   while (result.isNotEmpty) {
     final last = result.last;
+    if (last.has(Mark.math)) break;
     final text = last.text.replaceFirst(RegExp(r'[ \t]+$'), '');
     if (text.isNotEmpty) {
       result[result.length - 1] = Span(

@@ -13,6 +13,10 @@ ParagraphBlock p(String id, List<Span> spans) =>
 
 final url = Uri.parse('https://a.dev');
 
+String _mathml(String tex, [String attributes = '']) =>
+    '<math $attributes><semantics><mrow><mi>$tex</mi></mrow><annotation '
+    'encoding="application/x-tex">$tex</annotation></semantics></math>';
+
 void main() {
   group('HtmlAdapter maps', () {
     final cases = <String, (String, List<Block>)>{
@@ -239,6 +243,42 @@ void main() {
             ],
           ),
           p('b1', [Span('y')]),
+        ],
+      ),
+      'pandoc, KaTeX, MathML and MathJax 2 output to math': (
+        r'<p>a <span class="math inline">\(x\)</span> <span class="katex">'
+            '<span class="katex-mathml">${_mathml('y')}</span>'
+            '<span class="katex-html" aria-hidden="true">y</span></span>, '
+            '${_mathml('z')}<span class="MathJax">w</span>'
+            '<script type="math/tex">w</script></p>'
+            r'<span class="math display">\[p\]</span>'
+            '<span class="katex-display"><span class="katex">${_mathml('q')}'
+            'q</span></span>${_mathml('r', 'display="block"')}'
+            '<script type="math/tex; mode=display">s</script>',
+        [
+          p('b0', [
+            Span('a '),
+            for (final (tex, after) in [
+              ('x', ' '),
+              ('y', ', '),
+              ('z', ''),
+            ]) ...[
+              Span(tex, marks: const {Mark.math}),
+              if (after.isNotEmpty) Span(after),
+            ],
+            Span('w', marks: const {Mark.math}),
+          ]),
+          for (final (index, tex) in ['p', 'q', 'r', 's'].indexed)
+            MathBlock(id: 'b${index + 1}', tex: tex),
+        ],
+      ),
+      'math without its TeX as before': (
+        '<p><span class="math inline"><em>x</em></span> <math><mi>y</mi></math>'
+            '</p>',
+        [
+          p('b0', [
+            Span('x', marks: const {Mark.emphasis}),
+          ]),
         ],
       ),
       'loose and transparent content into paragraphs': (

@@ -21,6 +21,26 @@ void main() {
       'disclosures':
           '<details open>\n<summary>More *info*</summary>\n\n- a\n\n'
           '<details>\n<summary>Empty</summary>\n</details>\n\n</details>',
+      'math': r'''
+So **$a_1$**$b$, $`c`$2 and \(d\ \), $`\text{`e'}`$.
+
+> $$
+> x
+> - y
+> $$
+
+```math
+a
+
+b
+```
+
+| a |
+| --- |
+| $\{x\|y\}$ `p\|q` $$z$$ |''',
+      'literal dollars and brackets':
+          r'\$x$ \$\$b$ $\$c$ \$\$d$$ \$`e`$ [f] &#91;g] `\]` '
+          '[h &#91;i&#93;](https://x.io) \n\n![j \\\$k\$](https://x.io/k.png)',
       'footnotes': 'See[^1].\n\n[^1]: The note.',
     };
     for (final MapEntry(key: name, value: markdown) in samples.entries) {
@@ -34,6 +54,29 @@ void main() {
         );
       });
     }
+
+    test('should write math in dollars and escape only what needs it', () {
+      final document = TagflowDocument(
+        blocks: [
+          ParagraphBlock(
+            id: 'b0',
+            spans: [
+              Span(r'a$b$c costs $5, [d] and '),
+              Span('x', marks: const {Mark.math, Mark.code}),
+              Span(', '),
+              Span('y', marks: const {Mark.math}),
+              Span('2'),
+            ],
+          ),
+          MathBlock(id: 'b1', tex: ' z '),
+        ],
+      );
+      expect(
+        _writer.write(document),
+        'a\\\$b\$c costs \$5, \\[d] and \$x\$, \$`y`\$2\n\n'
+        '\$\$\nz\n\$\$\n',
+      );
+    });
 
     test('should save a checked task', () {
       final document = _adapter.parse('- [ ] ship\n- [ ] sleep');

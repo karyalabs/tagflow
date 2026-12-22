@@ -62,6 +62,15 @@ void main() {
     expect(_document.wordCount, 21);
   });
 
+  test('should not count math, or what touches it, as words', () {
+    final document = doc([
+      paragraph(['The ', math('x + 1'), ', then ', math('n'), 'th value.']),
+      mathBlock('a + b'),
+    ]);
+
+    expect(document.wordCount, 3);
+  });
+
   test('should find nothing in an empty document', () {
     final empty = TagflowDocument.empty();
 

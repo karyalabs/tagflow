@@ -40,6 +40,7 @@ Widget buildBuiltIn(TagflowBlockContext context, Block block) {
         child: context.renderAll(children),
       ),
     CodeBlock() => _code(context, block),
+    MathBlock() => _math(context, block),
     ImageBlock() => buildImage(context, block),
     DividerBlock() => ExcludeSemantics(
       child: Container(
@@ -181,6 +182,23 @@ Widget _code(TagflowBlockContext context, CodeBlock code) {
     onCopy: onCopyCode == null ? null : () => onCopyCode(code),
   );
 }
+
+/// Math without a renderer: its TeX source as centered code, which scrolls
+/// sideways when it is wider than the page.
+Widget _math(TagflowBlockContext context, MathBlock math) => Semantics(
+  container: true,
+  label: 'Math, ${math.tex}',
+  excludeSemantics: true,
+  child: Center(
+    heightFactor: 1,
+    child: SingleChildScrollView(
+      scrollDirection: Axis.horizontal,
+      child: context.text([
+        Span(math.tex),
+      ], style: context.theme.codeBlockStyle),
+    ),
+  ),
+);
 
 class _Checkbox extends StatelessWidget {
   const _Checkbox({

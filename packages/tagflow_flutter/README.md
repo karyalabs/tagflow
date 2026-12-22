@@ -50,6 +50,9 @@ policy, and the keyboard reader from `tagflow_kata`. Run it with
   ```
 
   `TagflowCodeBlock` is public, so a registry override can reuse it.
+- **Math.** Without a TeX renderer, a `MathBlock` shows its source as
+  centered code and inline math uses the inline code style. Override
+  `MathBlock` in the registry to typeset it.
 - **Semantics.** Headings carry their level, list items their position,
   task items their checked state, images their alt text, links link
   semantics and disclosures their expanded state.

@@ -15,7 +15,7 @@ import 'package:tagflow/src/model/span.dart';
 /// - quotes and callouts start each line with `> `, and a callout starts
 ///   with its title or its tone (`Warning`);
 /// - a disclosure is its summary followed by all of its content;
-/// - code is written as it is;
+/// - code is written as it is, and math as its TeX source;
 /// - an image is its alt text, and a decorative image is left out;
 /// - a divider is `---`;
 /// - a table is one line per row, with cells separated by tabs;
@@ -76,6 +76,7 @@ final class PlainTextWriter {
       writeBlocks(children),
     ].where((text) => text.isNotEmpty).join('\n\n'),
     CodeBlock(:final text) => text,
+    MathBlock(:final tex) => tex,
     ImageBlock(:final alt) => alt.trim(),
     DividerBlock() => '---',
     TableBlock(:final rows) => [

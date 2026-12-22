@@ -41,6 +41,9 @@ enum LinkRel {
 /// - a disclosure is a `<details>`, `open` when expanded, with a
 ///   `<summary>`;
 /// - code is `<pre><code class="language-dart">`;
+/// - inline math is a `<span class="math math-inline">\(...\)</span>` and
+///   display math a `<div class="math math-display">\[...\]</div>`, which
+///   MathJax and KaTeX's auto-render extension typeset;
 /// - an image is an `<img>` with `src`, `alt`, `width` and `height`;
 /// - a divider is an `<hr>`;
 /// - a table has a `<thead>` for its header rows and a `<tbody>`; centered
@@ -142,6 +145,8 @@ final class _Writer {
       // A trailing newline, as CommonMark writes it; readers drop one.
       '>${_text(text)}\n</code></pre>',
     ].join(),
+    MathBlock(:final tex) =>
+      '<div${_id(block)} class="math math-display">\\[${_text(tex)}\\]</div>',
     ImageBlock(:final url, :final alt, :final width, :final height) => [
       '<img${_id(block)} src="${_attribute('$url')}"',
       ' alt="${_attribute(alt)}"',
@@ -235,7 +240,8 @@ final class _Writer {
       final wanted = <Object>[
         ?span.link,
         for (final mark in _markOrder)
-          if (span.marks.contains(mark)) mark,
+          if (span.has(mark) && !(mark == Mark.code && span.has(Mark.math)))
+            mark,
       ];
       var keep = 0;
       while (keep < open.length &&
@@ -253,7 +259,11 @@ final class _Writer {
           _ => '<${_markTags[entry]}>',
         });
       }
-      out.write(_text(span.text).replaceAll('\n', '<br>'));
+      out.write(
+        span.has(Mark.math)
+            ? '<span class="math math-inline">\\(${_text(span.text)}\\)</span>'
+            : _text(span.text).replaceAll('\n', '<br>'),
+      );
     }
     while (open.isNotEmpty) {
       out.write(_close(open.removeLast()));
@@ -266,7 +276,8 @@ final class _Writer {
 }
 
 /// The marks in the order their elements nest, outermost first. Code is
-/// innermost, as a code span holds only text.
+/// innermost, as a code span holds only text. Math is written as part of
+/// the text.
 const _markOrder = [
   Mark.strong,
   Mark.emphasis,

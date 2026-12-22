@@ -4,8 +4,8 @@ Reads [tagflow](../tagflow) documents with a [kata](https://github.com/karyalabs
 cursor, so keyboards, screen readers, agents and tests move through content
 with the same typed intents.
 
-Each readable block (a paragraph, heading, list item, code block, image
-with alt text, table, callout title or disclosure summary) is one kata
+Each readable block (a paragraph, heading, list item, code block, display
+math, image with alt text, table, callout title or disclosure summary) is one kata
 group. Its stops are its text, then its targets: links, a task checkbox, a
 disclosure toggle or a copy button.
 

@@ -4,6 +4,7 @@ import 'package:collection/collection.dart';
 import 'package:html/dom.dart' as dom;
 import 'package:html/parser.dart' as html_parser;
 import 'package:meta/meta.dart';
+import 'package:tagflow/src/adapters/math.dart';
 import 'package:tagflow/src/model/blocks.dart';
 import 'package:tagflow/src/model/document.dart';
 import 'package:tagflow/src/model/span.dart';
@@ -27,6 +28,10 @@ import 'package:tagflow/src/policy/content_policy.dart';
 /// - a table cell's `align` or `text-align` sets its column's alignment;
 /// - `callout callout-<tone>` (as `HtmlWriter` writes it) and GitHub's
 ///   `markdown-alert markdown-alert-<tone>` classes make a [CalloutBlock];
+/// - TeX in an element of class `math` (as `HtmlWriter` and pandoc write
+///   it), in the `application/x-tex` annotation of a `math` element or of
+///   KaTeX and MathJax output, or in a `math/tex` script is math: a span
+///   with [Mark.math], or a [MathBlock] for display math;
 /// - a `div` with `data-tagflow-embed` is an [EmbedBlock], checked against
 ///   the policy like a decoded one.
 ///
@@ -237,6 +242,8 @@ final class _Run {
   final StringBuffer text;
   final _Style style;
 
+  bool get isMath => style.marks.contains(Mark.math);
+
   bool sameStyle(_Style other) =>
       other.link == style.link &&
       const SetEquality<Mark>().equals(other.marks, style.marks);
@@ -265,8 +272,16 @@ final class _Spans {
     _skipSpace = true;
   }
 
+  /// Adds [tex] in a run of its own.
+  void math(String tex, _Style style) {
+    if (tex.isEmpty) return;
+    _skipSpace = false;
+    _runs.add(_Run(tex.replaceAll('\n', ' '), style.mark(Mark.math)));
+  }
+
   void _append(String text, _Style style) {
-    if (_runs.lastOrNull case final last? when last.sameStyle(style)) {
+    if (_runs.lastOrNull case final last?
+        when !last.isMath && last.sameStyle(style)) {
       last.text.write(text);
     } else {
       _runs.add(_Run(text, style));
@@ -276,6 +291,7 @@ final class _Spans {
   void _trimTrailing() {
     while (_runs.isNotEmpty) {
       final last = _runs.last;
+      if (last.isMath) return;
       final text = last.text.toString();
       if (!text.endsWith(' ')) return;
       last.text
@@ -437,6 +453,17 @@ final class _Reader {
     }
 
     if (_skipped.contains(tag)) return;
+    if (_mathOf(node) case final math? when _reads(tag)) {
+      final style = inherited.css(node);
+      if (!math.isDisplay) {
+        text.spans.math(math.tex, style);
+      } else if (math.tex.isNotEmpty) {
+        // As a block, display math ends the paragraph around it.
+        text.flush();
+        _add(scope, node, (id, _) => MathBlock(id: id, tex: math.tex));
+      }
+      return;
+    }
     if (adapter.blockedTags.contains(tag) || _media.contains(tag)) {
       _placeholder(scope, text, node);
       return;
@@ -803,6 +830,11 @@ final class _Reader {
     });
   }
 
+  /// Whether math in a [tag] element is read. The TeX in a script is data,
+  /// so blocking scripts does not block it.
+  bool _reads(String tag) =>
+      tag == 'script' || !adapter.blockedTags.contains(tag);
+
   void _summary(dom.Node node, _Text text, _Style style, int level) {
     if (node is dom.Text) {
       text.spans.text(node.data, style);
@@ -810,6 +842,10 @@ final class _Reader {
     }
     if (node is! dom.Element || level > _maxElementDepth) return;
     final tag = node.localName ?? '';
+    if (_mathOf(node) case final math? when _reads(tag)) {
+      text.spans.math(math.tex, style.css(node));
+      return;
+    }
     if (_skipped.contains(tag) ||
         _media.contains(tag) ||
         adapter.blockedTags.contains(tag)) {
@@ -833,6 +869,86 @@ final class _Reader {
       _summary(child, text, next, level + 1);
     }
   }
+}
+
+/// Math found in an element.
+typedef _Math = ({String tex, bool isDisplay});
+
+/// Classes that MathJax 2 puts on what it renders. The TeX is in a script
+/// next to it, so the rendered glyphs are read as nothing.
+const _renderedMath = {
+  'MathJax',
+  'MathJax_Display',
+  'MathJax_Preview',
+  'MathJax_SVG',
+  'MathJax_SVG_Display',
+};
+
+/// The math that [element] stands for, or null when it is something else or
+/// its TeX source is not there.
+_Math? _mathOf(dom.Element element) {
+  switch (element.localName) {
+    case 'math':
+      final tex = _annotation(element);
+      if (tex == null) return null;
+      return (tex: tex, isDisplay: element.attributes['display'] == 'block');
+    case 'mjx-container':
+      final tex = _annotation(element);
+      if (tex == null) return null;
+      return (tex: tex, isDisplay: element.attributes['display'] == 'true');
+    case 'script':
+      final type = element.attributes['type']?.toLowerCase() ?? '';
+      if (!type.startsWith('math/tex')) return null;
+      return (
+        tex: trimTex(element.text),
+        isDisplay: type.contains('mode=display'),
+      );
+  }
+  if (!element.attributes.containsKey('class')) return null;
+  final classes = element.classes;
+  if (classes.contains('math')) {
+    final isDisplay =
+        classes.contains('math-display') || classes.contains('display');
+    if (!isDisplay &&
+        !classes.contains('math-inline') &&
+        !classes.contains('inline')) {
+      return null;
+    }
+    if (_annotation(element) case final tex?) {
+      return (tex: tex, isDisplay: isDisplay);
+    }
+    // Elements inside mean math already set in HTML, not TeX.
+    if (element.children.isNotEmpty) return null;
+    final text = element.text.trim();
+    for (final delimiter in MathDelimiter.values) {
+      if (delimiter.unwrap(text) case final tex?) {
+        return (tex: tex, isDisplay: isDisplay);
+      }
+    }
+    return (tex: trimTex(element.text), isDisplay: isDisplay);
+  }
+  final isDisplay = classes.contains('katex-display');
+  if (isDisplay || classes.contains('katex')) {
+    final tex = _annotation(element);
+    return tex == null ? null : (tex: tex, isDisplay: isDisplay);
+  }
+  return classes.any(_renderedMath.contains)
+      ? (tex: _annotation(element) ?? '', isDisplay: false)
+      : null;
+}
+
+/// The TeX source annotated inside [element], or null when there is none.
+String? _annotation(dom.Element element) {
+  final open = [element];
+  while (open.isNotEmpty) {
+    final next = open.removeLast();
+    if (next.localName == 'annotation' &&
+        next.attributes['encoding'] == 'application/x-tex') {
+      return trimTex(next.text);
+    }
+    open.addAll(next.children);
+  }
+  return null;
 }
 
 /// The text of a `pre` element. The parser already drops a newline right

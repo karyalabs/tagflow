@@ -133,7 +133,7 @@ final class TagflowBlockContext {
           decorations.add(TextDecoration.underline);
         case Mark.strikethrough:
           decorations.add(TextDecoration.lineThrough);
-        case Mark.code:
+        case Mark.code || Mark.math:
           style = style.merge(theme.inlineCodeStyle);
         case Mark.superscript:
           style = style.copyWith(

@@ -170,6 +170,7 @@ abstract final class TagflowJson {
       'language': ?language,
       'text': text,
     },
+    MathBlock(:final id, :final tex) => {'type': 'math', 'id': id, 'tex': tex},
     ImageBlock(
       :final id,
       :final url,
@@ -262,6 +263,7 @@ abstract final class TagflowJson {
           text: r.string('text'),
           language: r.optionalString('language'),
         ),
+        'math' => MathBlock(id: id, tex: r.string('tex')),
         'image' => ImageBlock(
           id: id,
           url: r.uri('url'),

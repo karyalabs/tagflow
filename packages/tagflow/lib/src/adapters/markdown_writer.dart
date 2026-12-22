@@ -1,4 +1,5 @@
 import 'package:meta/meta.dart';
+import 'package:tagflow/src/adapters/math.dart';
 import 'package:tagflow/src/model/blocks.dart';
 import 'package:tagflow/src/model/document.dart';
 import 'package:tagflow/src/model/span.dart';
@@ -14,6 +15,9 @@ import 'package:tagflow/src/model/span.dart';
 /// - underline, superscript and subscript marks are written as `<u>`,
 ///   `<sup>` and `<sub>`, and a disclosure as `<details>` and `<summary>`
 ///   around its content, the HTML that GitHub and `MarkdownAdapter` read;
+/// - math is written as `$...$`, or `` $`...`$ `` where that would not read
+///   back, and as `$$` around its own lines; a literal dollar is escaped
+///   only where it would read as math;
 /// - a callout's custom title is dropped (an alert has only its tone);
 /// - an embed writes only its children;
 /// - a table without a header row gets an empty one, and hard line breaks
@@ -53,7 +57,8 @@ String _block(Block block) => switch (block) {
   ),
   DisclosureBlock() => _details(block),
   CodeBlock(:final text, :final language) => _code(text, language),
-  ImageBlock(:final url, :final alt) => '![${_escape(alt)}](${_url(url)})',
+  MathBlock(:final tex) => _math(tex),
+  ImageBlock() => _image(block),
   DividerBlock() => '---',
   TableBlock() => _table(block),
   EmbedBlock(:final children) => _blocks(children),
@@ -116,13 +121,25 @@ String _code(String text, String? language) {
   return '$fence${language ?? ''}\n$text\n$fence';
 }
 
+String _math(String tex) {
+  final text = trimTex(tex);
+  if (text.isEmpty) return '';
+  // Dollars around the lines cannot hold a blank line or more dollars.
+  return text.contains(_blankLine) || text.contains(r'$$')
+      ? _code(text, 'math')
+      : '\$\$\n$text\n\$\$';
+}
+
+final _blankLine = RegExp(r'\n[ \t]*\n');
+
+String _image(ImageBlock image) {
+  final alt = _escape(image.alt, close: '&#93;').replaceAll(r'$', r'\$');
+  return '![$alt](${_url(image.url)})';
+}
+
 String _table(TableBlock table) {
-  String row(List<TableCell> cells) => [
-    '|',
-    for (final cell in cells)
-      ' ${_inline([for (final block in cell.children)
-        if (block is ParagraphBlock) ...block.spans], breaks: false)} |',
-  ].join();
+  String row(List<TableCell> cells) =>
+      ['|', for (final cell in cells) ' ${_cell(cell)} |'].join();
 
   final header = table.headerRows > 0
       ? table.rows.first
@@ -143,10 +160,43 @@ String _table(TableBlock table) {
   ].join('\n');
 }
 
+/// The content of a table cell on one line: its text, math and images.
+String _cell(TableCell cell) {
+  final parts = [
+    for (final block in cell.children)
+      switch (block) {
+        ParagraphBlock(:final spans) => _inline([
+          for (final span in spans)
+            if (span.has(Mark.math))
+              Span(_cellTex(span.text), marks: span.marks, link: span.link)
+            else
+              span,
+        ], breaks: false),
+        MathBlock(:final tex) =>
+          '\$\$${_cellTex(trimTex(tex)).replaceAll('\n', ' ')}\$\$',
+        ImageBlock() => _image(block),
+        _ => '',
+      },
+  ];
+  // A bar ends the cell wherever it is, even in code and math.
+  return parts
+      .where((part) => part.isNotEmpty)
+      .join(' ')
+      .replaceAllMapped(_openBar, (match) => '${match[1]}\\|');
+}
+
+final _openBar = RegExp(r'(?<!\\)((?:\\\\)*)\|');
+final _doubleBar = RegExp(r'(?<!\\)((?:\\\\)*)\\\|');
+
+/// [tex] with `\|` as `\Vert`, which is the same symbol: in a table `\|`
+/// reads as a single bar.
+String _cellTex(String tex) =>
+    tex.replaceAllMapped(_doubleBar, (match) => '${match[1]}\\Vert ');
+
 /// The marks Markdown can write, outermost first. HTML tags go outside the
 /// Markdown delimiters, so those always sit next to text and flank the way
 /// CommonMark needs. Code is innermost because nothing can nest inside a
-/// code span.
+/// code span. Math is written as part of the text.
 const _written = [
   Mark.underline,
   Mark.superscript,
@@ -182,6 +232,18 @@ String _inline(List<Span> spans, {bool breaks = true}) {
   final out = StringBuffer();
   // Open marks, outermost first; a link counts as one outermost entry.
   final open = <Object>[];
+  // Where literal dollars are in `out`.
+  final dollars = <int>{};
+  // `\[` opens display math if there is a `\]` after it, which only code
+  // and math hold as it is.
+  final openBracket =
+      spans.any(
+        (span) =>
+            (span.has(Mark.code) || span.has(Mark.math)) &&
+            span.text.contains(r'\]'),
+      )
+      ? '&#91;'
+      : r'\[';
   var pending = '';
 
   void close(Object entry) {
@@ -201,9 +263,10 @@ String _inline(List<Span> spans, {bool breaks = true}) {
   final lineBreak = breaks ? '\\\n' : ' ';
   String lines(String text) => text.replaceAll('\n', lineBreak);
 
-  for (final span in spans) {
-    final text = span.text;
-    final core = text.trim();
+  for (final (index, span) in spans.indexed) {
+    final isMath = span.has(Mark.math);
+    final text = isMath ? trimTex(span.text) : span.text;
+    final core = isMath ? text : text.trim();
     if (core.isEmpty) {
       pending += lines(text);
       continue;
@@ -229,15 +292,52 @@ String _inline(List<Span> spans, {bool breaks = true}) {
       open.add(entry);
       out.write(entry is Uri ? '[' : _opening[entry as Mark]);
     }
-    out.write(
-      span.marks.contains(Mark.code)
-          ? _codeSpan(core.replaceAll('\n', ' '))
-          : lines(_escape(core)),
-    );
+    if (isMath) {
+      final next = index + 1 < spans.length ? spans[index + 1].text : '';
+      out.write(_mathSpan(core.replaceAll('\n', ' '), next));
+    } else if (span.has(Mark.code)) {
+      out.write(_codeSpan(core.replaceAll('\n', ' ')));
+    } else {
+      final escaped = lines(
+        _escape(
+          core,
+          open: openBracket,
+          close: span.link == null ? ']' : '&#93;',
+        ),
+      );
+      dollars.addAll(
+        r'$'.allMatches(escaped).map((match) => out.length + match.start),
+      );
+      out.write(escaped);
+    }
   }
   closeTo(0);
   out.write(pending);
-  return _escapeLineStarts(out.toString()).trim();
+  return _escapeLineStarts(_escapeDollars('$out', dollars)).trim();
+}
+
+/// Inline math [tex], followed by the text [next].
+String _mathSpan(String tex, String next) {
+  final written = '\$$tex\$';
+  final reads = !isDigit(next) && MathDelimiter.dollars.readsWhole(written);
+  // A backtick before a dollar would end the other form; TeX does not mind
+  // a space there.
+  return reads ? written : '\$`${tex.replaceAll(r'`$', r'` $')}`\$';
+}
+
+/// [text] with a backslash before each of the literal [dollars] that would
+/// open math.
+String _escapeDollars(String text, Set<int> dollars) {
+  final out = StringBuffer();
+  var written = 0;
+  for (final at in dollarsToEscape(text, dollars)) {
+    out
+      ..write(text.substring(written, at))
+      ..write(r'\');
+    written = at;
+  }
+  out.write(text.substring(written));
+  return '$out';
 }
 
 String _codeSpan(String text) {
@@ -251,8 +351,20 @@ String _codeSpan(String text) {
 
 final _special = RegExp(r'[\\`*_\[\]<>&~|]');
 
-String _escape(String text) =>
-    text.replaceAllMapped(_special, (match) => '\\${match[0]}');
+/// [text] with a backslash before what Markdown would read as markup, and
+/// its brackets written as [open] and [close].
+///
+/// Only a link needs its closing brackets written another way, and `\]`
+/// would not do, as it can close display math.
+String _escape(String text, {String open = r'\[', String close = ']'}) =>
+    text.replaceAllMapped(
+      _special,
+      (match) => switch (match[0]!) {
+        '[' => open,
+        ']' => close,
+        final char => '\\$char',
+      },
+    );
 
 final _lineStart = RegExp(r'^( {0,3})([#+\-=]|\d+(?=[.)]))', multiLine: true);
 

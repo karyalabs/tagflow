@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Display math is a reading unit ("Math, x^2") with a "Copy math" target.
+  `CopyTarget` takes an optional `label`.
 - Tapping a task item, or activating its checkbox with a screen reader,
   sends the same `ChangeDocument` as Enter (`DocumentReader.toggleTask`).
 

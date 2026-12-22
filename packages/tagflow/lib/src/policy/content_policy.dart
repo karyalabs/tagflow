@@ -178,7 +178,7 @@ final class _Sanitizer {
         initiallyExpanded: initiallyExpanded,
         children: inner(block.children),
       ),
-      CodeBlock() || DividerBlock() => block,
+      CodeBlock() || MathBlock() || DividerBlock() => block,
       ImageBlock(:final id, :final url, :final alt) => switch (policy.image(
         '$url',
       )) {

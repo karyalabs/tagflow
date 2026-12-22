@@ -337,6 +337,24 @@ final class CodeBlock extends Block {
   int get hashCode => Object.hash(id, text, language);
 }
 
+/// Display math, set on its own line.
+///
+/// Math inside a line of text is a span with [Mark.math] instead.
+final class MathBlock extends Block {
+  /// Creates display math from [tex].
+  MathBlock({required String id, required this.tex}) : super(id);
+
+  /// The TeX source, such as `E = mc^2`, without delimiters.
+  final String tex;
+
+  @override
+  bool operator ==(Object other) =>
+      other is MathBlock && other.id == id && other.tex == tex;
+
+  @override
+  int get hashCode => Object.hash(id, tex);
+}
+
 /// An image with a text alternative.
 final class ImageBlock extends Block {
   /// Creates an image loaded from [url] and described by [alt].

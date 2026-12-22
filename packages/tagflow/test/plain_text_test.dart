@@ -24,6 +24,10 @@ void main() {
         '```dart\nif (a) {\n  b();\n}\n```\n\n---',
         'if (a) {\n  b();\n}\n\n---',
       ),
+      'math as its TeX': (
+        'So \$x^2\$ is\n\n\$\$\nx \\cdot x\n\$\$',
+        'So x^2 is\n\nx \\cdot x',
+      ),
       'tables as tab-separated rows': (
         '| a | b |\n| - | - |\n| 1 | **2** |',
         'a\tb\n1\t2',

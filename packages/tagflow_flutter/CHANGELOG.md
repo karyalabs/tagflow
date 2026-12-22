@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Math shows as its TeX source: a `MathBlock` as centered code that
+  scrolls sideways, and `Mark.math` in the inline code style. Override
+  `MathBlock` in the registry to typeset it.
 - Code blocks are syntax highlighted and have a header with their
   language and a Copy button (a screen reader button labelled "Copy
   code"). `TagflowView.highlighter` picks the highlighter (the built-in

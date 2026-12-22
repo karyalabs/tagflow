@@ -183,6 +183,12 @@ List<Span> strike(Object content) => _marked(content, Mark.strikethrough);
 /// [content] as inline code ([Mark.code]).
 List<Span> code(Object content) => _marked(content, Mark.code);
 
+/// Inline math ([Mark.math]) from TeX source without delimiters, such as
+/// `math('x^2')`. Use [mathBlock] for math on its own line.
+List<Span> math(String tex) => [
+  Span(tex, marks: const {Mark.math}),
+];
+
 /// [content] raised ([Mark.superscript]).
 List<Span> superscript(Object content) => _marked(content, Mark.superscript);
 
@@ -358,6 +364,10 @@ BlockDraft codeBlock(String text, {String? language, String? id}) =>
       id,
       (id, _) => CodeBlock(id: id, text: text, language: language),
     );
+
+/// Display math from TeX source without delimiters. Use [math] inside text.
+BlockDraft mathBlock(String tex, {String? id}) =>
+    BlockDraft._(id, (id, _) => MathBlock(id: id, tex: tex));
 
 /// An image loaded from [url] and described by [alt]. An empty [alt] marks
 /// it as decorative.
