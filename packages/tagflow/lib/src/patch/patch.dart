@@ -49,7 +49,7 @@ final blockTree = TreeAccess<Block>(
 /// blocks by id.
 ///
 /// Blocks missing from [next] are removed, new ones inserted, blocks whose
-/// content changed replaced, and blocks that changed place moved. Equal
+/// content changed replaced, and as few blocks as possible moved. Equal
 /// blocks are left alone, so a renderer keeps their state. Any producer that
 /// rebuilds a document, such as a model writing a reply, can stream its
 /// changes this way:
@@ -63,34 +63,74 @@ final blockTree = TreeAccess<Block>(
 ///
 /// Changes inside a block come out as one `replace` of that top-level block.
 List<BlockOp> diffBlocks(List<Block> previous, List<Block> next) {
-  final before = {for (final block in previous) block.id: block};
-  final nextIds = {for (final block in next) block.id};
+  // Most updates change the end of a document, so skip what they share.
+  var start = 0;
+  while (start < previous.length &&
+      start < next.length &&
+      identical(previous[start], next[start])) {
+    start++;
+  }
+  final before = {
+    for (var i = start; i < previous.length; i++) previous[i].id: i,
+  };
+  final nextIds = {for (var i = start; i < next.length; i++) next[i].id};
+  // Blocks change before any of them moves: a block that leaves its parent
+  // for the top level must be gone from the parent by then, or placing the
+  // parent next to it would move the parent into itself.
   final ops = <BlockOp>[
-    for (final block in previous)
-      if (!nextIds.contains(block.id)) BlockOp.remove(block.id),
+    for (final id in before.keys)
+      if (!nextIds.contains(id)) BlockOp.remove(id),
+    for (final block in next.skip(start))
+      if (before[block.id] case final index? when previous[index] != block)
+        BlockOp.replace(block.id, block),
   ];
-  final order = [
-    for (final block in previous)
-      if (nextIds.contains(block.id)) block.id,
-  ];
-  for (var i = 0; i < next.length; i++) {
+  final staying = longestIncreasing([
+    for (var i = start; i < next.length; i++) ?before[next[i].id],
+  ]);
+  // Going forward, every block before `i` is in place, so the next one goes
+  // directly after its new neighbor unless it can stay where it is.
+  for (var i = start; i < next.length; i++) {
     final block = next[i];
     final place = i == 0 ? Place.start() : Place.after(next[i - 1].id);
-    final old = before[block.id];
-    if (old == null) {
-      ops.add(BlockOp.insert([block], at: place));
-      order.insert(i, block.id);
+    final index = before[block.id];
+    if (index == null) {
+      final from = i;
+      while (i + 1 < next.length && !before.containsKey(next[i + 1].id)) {
+        i++;
+      }
+      ops.add(BlockOp.insert(next.sublist(from, i + 1), at: place));
       continue;
     }
-    if (order[i] != block.id) {
-      ops.add(BlockOp.move(block.id, to: place));
-      order
-        ..remove(block.id)
-        ..insert(i, block.id);
-    }
-    if (old != block) ops.add(BlockOp.replace(block.id, block));
+    if (!staying.contains(index)) ops.add(BlockOp.move(block.id, to: place));
   }
   return ops;
+}
+
+/// The longest run of increasing [values], not necessarily next to each
+/// other. The values are distinct.
+@internal
+Set<int> longestIncreasing(List<int> values) {
+  // `ends[n]` is the position of the smallest value that ends a run of
+  // n + 1 values, and `links` leads from a position to the one before it.
+  final ends = <int>[];
+  final links = List.filled(values.length, -1);
+  for (var i = 0; i < values.length; i++) {
+    var low = 0;
+    var high = ends.length;
+    while (low < high) {
+      final middle = (low + high) ~/ 2;
+      if (values[ends[middle]] < values[i]) {
+        low = middle + 1;
+      } else {
+        high = middle;
+      }
+    }
+    if (low > 0) links[i] = ends[low - 1];
+    low == ends.length ? ends.add(i) : ends[low] = i;
+  }
+  return {
+    for (var i = ends.isEmpty ? -1 : ends.last; i >= 0; i = links[i]) values[i],
+  };
 }
 
 /// One change to a live document: the [document] after it and the [patch]

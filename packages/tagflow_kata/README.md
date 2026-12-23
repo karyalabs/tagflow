@@ -4,8 +4,8 @@ Reads [tagflow](../tagflow) documents with a [kata](https://github.com/karyalabs
 cursor, so keyboards, screen readers, agents and tests move through content
 with the same typed intents.
 
-Each readable block (a paragraph, heading, list item, code block, image
-with alt text, table, callout title or disclosure summary) is one kata
+Each readable block (a paragraph, heading, list item, code block, display
+math, image with alt text, table, callout title or disclosure summary) is one kata
 group. Its stops are its text, then its targets: links, a task checkbox, a
 disclosure toggle or a copy button.
 
@@ -31,8 +31,9 @@ Content inside a closed disclosure is unreachable until it opens.
 
 In Flutter, `TagflowReaderView` shows the reader's document and drives it
 from the keyboard: up and down move between blocks, left and right between
-a block's stops, Enter or Space activates. The active block is outlined and
-scrolled into view, and each move is announced.
+a block's stops, Enter or Space activates. The active block and the target
+in it are outlined and scrolled into view, and each move is announced. Tab
+still goes to the links and buttons themselves.
 
 ```dart
 TagflowReaderView(
@@ -40,4 +41,18 @@ TagflowReaderView(
   autofocus: true,
   onAction: handle,
 )
+```
+
+Labels come from `ReaderStrings`, in English by default. Extend it to
+translate them, or to have formulas spoken with `tagflow_math`:
+
+```dart
+class SpokenMath extends ReaderStrings {
+  const SpokenMath();
+
+  @override
+  String formula(String tex) => describeMath(parseMath(tex));
+}
+
+final reader = DocumentReader(document, strings: const SpokenMath());
 ```

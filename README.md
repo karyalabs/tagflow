@@ -12,6 +12,10 @@
 
 > **Rebuild in progress.** This branch is the ground-up `1.0` rebuild. If you
 > use `0.0.x`, follow the [stable branch](https://github.com/karyalabs/tagflow/tree/stable).
+>
+> Coming from `0.0.x` or `1.0.0-beta`? Read
+> [Migrating to tagflow 1.0](docs/migrating-to-1.0.md): when to move, how to
+> install from git, and what changes. On the beta, pin the exact version now.
 
 ## Packages
 
@@ -19,16 +23,28 @@
   its JSON wire format, the content policy, and the Markdown (with streaming)
   and HTML adapters.
 - [`tagflow_flutter`](packages/tagflow_flutter): `TagflowView`, the component
-  registry, a typed theme and semantics for every block.
+  registry, a typed theme, semantics for every block, and a text field to
+  write Markdown in.
 - [`tagflow_kata`](packages/tagflow_kata): reads documents block by block
   on a kata cursor, with links, tasks, disclosures and copy buttons as
   targets.
+- [`tagflow_math`](packages/tagflow_math): LaTeX math as native widgets,
+  with the KaTeX fonts and a spoken form for screen readers.
 
 ```dart
 TagflowView(
   document: const MarkdownAdapter().parse(answer),
   onLink: launchUrl,
 )
+```
+
+To see it all working, run the
+[example app](packages/tagflow_flutter/example): a live Markdown editor, a
+streamed AI answer with math, a page built in Dart, an HTML article, a whole
+book and the keyboard reader, in three looks, with no Material or Cupertino.
+
+```bash
+cd packages/tagflow_flutter/example && flutter run -d chrome
 ```
 
 Contributor guide: [AGENTS.md](AGENTS.md).

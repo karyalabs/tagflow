@@ -7,12 +7,17 @@ export 'package:kiso/kiso.dart'
     show DecodeException, Place, Result, ResultCode, TreeOp;
 
 export 'src/adapters/markdown.dart' show MarkdownAdapter;
+export 'src/adapters/markdown_file.dart';
 export 'src/adapters/markdown_stream.dart';
 export 'src/adapters/markdown_writer.dart';
+export 'src/adapters/plain_text_writer.dart';
+export 'src/builder/draft.dart' show BlockDraft;
+export 'src/edit/editor.dart';
 export 'src/json/codec.dart';
 export 'src/model/blocks.dart';
 export 'src/model/document.dart';
 export 'src/model/span.dart';
 export 'src/patch/patch.dart'
     show BlockOp, DocumentPatch, DocumentUpdate, diffBlocks;
-export 'src/policy/content_policy.dart';
+export 'src/policy/content_policy.dart' show ContentPolicy;
+export 'src/query/query.dart';

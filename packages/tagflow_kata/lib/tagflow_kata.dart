@@ -4,4 +4,5 @@
 library;
 
 export 'src/reader.dart';
+export 'src/reader_strings.dart';
 export 'src/reader_view.dart';

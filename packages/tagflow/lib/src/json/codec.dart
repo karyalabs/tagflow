@@ -1,4 +1,5 @@
 import 'package:kiso/kiso.dart';
+import 'package:tagflow/src/json/checks.dart';
 import 'package:tagflow/src/model/blocks.dart';
 import 'package:tagflow/src/model/document.dart';
 import 'package:tagflow/src/model/span.dart';
@@ -16,7 +17,9 @@ const documentFormatVersion = 1;
 /// block type one to one, so there is no separate transport model.
 /// Decoding is strict. An unknown block type, an unknown mark, a missing
 /// field or a value of the wrong type fails with a [DecodeException] whose
-/// path points at the bad value.
+/// path points at the bad value, and so does an image with a width or height
+/// that is not positive. JSON nested hundreds of levels deep and numbers too
+/// large to be finite, such as `1e999`, fail as a whole.
 ///
 /// ```json
 /// {
@@ -61,6 +64,7 @@ abstract final class TagflowJson {
 
   /// Decodes a document envelope.
   static TagflowDocument decodeDocument(Object? json) {
+    checkJson(json);
     final envelope = format.decode(json);
     return _build(
       () => TagflowDocument(
@@ -77,8 +81,10 @@ abstract final class TagflowJson {
 
   /// Decodes a patch. Blocks inside it are decoded as strictly as a
   /// document.
-  static DocumentPatch decodePatch(Object? json) =>
-      Patch.fromJson(json, (op) => TreeOp.fromJson(op, decodeBlock));
+  static DocumentPatch decodePatch(Object? json) {
+    checkJson(json);
+    return Patch.fromJson(json, (op) => TreeOp.fromJson(op, decodeBlock));
+  }
 
   /// Encodes [blocks] without an envelope, for patches and embeds.
   static List<Object?> encodeBlocks(List<Block> blocks) => [
@@ -97,7 +103,10 @@ abstract final class TagflowJson {
     Object? json, {
     String path = '',
     bool assignIds = false,
-  }) => _blocks(json, path, assignIds ? '' : null);
+  }) {
+    checkJson(json, path: path);
+    return _blocks(json, path, assignIds ? '' : null);
+  }
 
   /// Decodes blocks; [parentId] is null when ids are required, or the id
   /// that assigned ids extend ('' at the top level).
@@ -170,10 +179,12 @@ abstract final class TagflowJson {
       'language': ?language,
       'text': text,
     },
+    MathBlock(:final id, :final tex) => {'type': 'math', 'id': id, 'tex': tex},
     ImageBlock(
       :final id,
       :final url,
       :final alt,
+      :final link,
       :final width,
       :final height,
     ) =>
@@ -182,6 +193,7 @@ abstract final class TagflowJson {
         'id': id,
         'url': url.toString(),
         if (alt.isNotEmpty) 'alt': alt,
+        'link': ?link?.toString(),
         'width': ?width,
         'height': ?height,
       },
@@ -205,8 +217,10 @@ abstract final class TagflowJson {
   };
 
   /// Decodes one block found at [path].
-  static Block decodeBlock(Object? json, {String path = ''}) =>
-      _block(json, path, null);
+  static Block decodeBlock(Object? json, {String path = ''}) {
+    checkJson(json, path: path);
+    return _block(json, path, null);
+  }
 
   static Block _block(Object? json, String path, String? assignedId) {
     final fields = _Reader(json, path);
@@ -262,10 +276,12 @@ abstract final class TagflowJson {
           text: r.string('text'),
           language: r.optionalString('language'),
         ),
+        'math' => MathBlock(id: id, tex: r.string('tex')),
         'image' => ImageBlock(
           id: id,
           url: r.uri('url'),
           alt: r.optionalString('alt') ?? '',
+          link: r.optionalUri('link'),
           width: r.optionalDouble('width'),
           height: r.optionalDouble('height'),
         ),
@@ -321,7 +337,7 @@ abstract final class TagflowJson {
           ).indexed)
             _enumByName(name, Mark.values, '$path/marks/$i'),
       },
-      link: r.has('link') ? r.uri('link') : null,
+      link: r.optionalUri('link'),
     );
   }
 
@@ -425,6 +441,8 @@ final class _Reader {
     return Uri.tryParse(raw) ??
         (throw DecodeException('malformed URL', path: '$path/$key'));
   }
+
+  Uri? optionalUri(String key) => has(key) ? uri(key) : null;
 
   T enumValue<T extends Enum>(String key, List<T> values) =>
       _enumByName(string(key), values, '$path/$key');

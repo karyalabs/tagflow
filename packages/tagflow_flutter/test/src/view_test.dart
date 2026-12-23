@@ -80,6 +80,35 @@ void main() {
       expect(find.text('custom deep'), findsOneWidget);
     });
 
+    testWidgets('should show math as its TeX source, scrolling sideways', (
+      tester,
+    ) async {
+      final wide = 'x + ' * 200;
+      await tester.pumpWidget(
+        _app(
+          TagflowView(
+            document: _doc([
+              MathBlock(id: 'm', tex: wide),
+              ParagraphBlock(
+                id: 'p',
+                spans: [
+                  Span('See '),
+                  Span('x^2', marks: const {Mark.math}),
+                ],
+              ),
+            ]),
+          ),
+        ),
+      );
+
+      expect(find.bySemanticsLabel('Math, $wide'), findsOneWidget);
+      expect(
+        tester.getSize(find.text(wide)).width,
+        greaterThan(tester.getSize(find.byType(TagflowView)).width),
+      );
+      expect(find.text('See x^2', findRichText: true), findsOneWidget);
+    });
+
     testWidgets('should build embeds by type and others with the fallback', (
       tester,
     ) async {
@@ -180,7 +209,7 @@ void main() {
           MediaQuery(
             data: const MediaQueryData(textScaler: TextScaler.linear(2)),
             child: TagflowView(
-              theme: TagflowTheme.fallback().copyWith(
+              theme: TagflowTheme.from().copyWith(
                 paragraphStyle: const TextStyle(fontSize: 10),
               ),
               document: _doc([
@@ -203,6 +232,43 @@ void main() {
         return true;
       });
       expect(size, 20);
+    });
+
+    testWidgets('should keep lines without plain text as tall as text', (
+      tester,
+    ) async {
+      final registry = const TagflowRegistry().overrideSpans(
+        (context, span, style) => span.link == null
+            ? null
+            : const WidgetSpan(child: SizedBox.square(dimension: 4)),
+      );
+      await tester.pumpWidget(
+        _app(
+          SingleChildScrollView(
+            child: TagflowView(
+              registry: registry,
+              document: _doc([
+                _p('text', 'Text'),
+                ParagraphBlock(
+                  id: 'code',
+                  spans: [
+                    Span('Code', marks: const {Mark.code}),
+                  ],
+                ),
+                ParagraphBlock(
+                  id: 'chip',
+                  spans: [Span('Chip', link: Uri.parse('user:1'))],
+                ),
+              ]),
+            ),
+          ),
+        ),
+      );
+
+      double height(String id) =>
+          tester.getSize(find.byKey(ValueKey<String>(id))).height;
+      expect(height('code'), height('text'));
+      expect(height('chip'), height('text'));
     });
   });
 

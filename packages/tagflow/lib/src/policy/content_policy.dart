@@ -17,6 +17,7 @@ final class ContentPolicy {
     this.allowedSchemes = const {'http', 'https', 'mailto'},
     this.allowRemoteImages = true,
     this.allowDataImages = false,
+    this.allowRelativeImages = false,
     this.allowedEmbedTypes,
     this.keepPlaceholders = false,
     this.baseUrl,
@@ -26,6 +27,10 @@ final class ContentPolicy {
        assert(maxBlocks > 0, 'maxBlocks must be positive');
 
   /// The URL schemes links and images may use, in lower case.
+  ///
+  /// Add the schemes of links that should survive, such as `tel` or `obsidian`
+  /// in a person's own notes. A `data:` link is rejected all the same, and a
+  /// `data:` image goes by [allowDataImages].
   final Set<String> allowedSchemes;
 
   /// Whether images may load over `http` or `https`.
@@ -34,18 +39,30 @@ final class ContentPolicy {
   /// Whether images may use `data:image/...` URLs.
   final bool allowDataImages;
 
+  /// Whether images may keep a relative URL, such as `attachments/photo.png`,
+  /// when there is no [baseUrl] to resolve it against.
+  ///
+  /// Turn it on in an app that opens the person's own files and finds their
+  /// images itself, so that reading and saving a file keeps them. The app gets
+  /// the URL as it is written, which can be `../../photo.png` or
+  /// `/etc/photo.png`, so it decides which folders it reads from. A URL that
+  /// names a host, such as `//example.com/photo.png`, is still rejected.
+  final bool allowRelativeImages;
+
   /// The embed types allowed, or null to allow every type.
   ///
   /// [EmbedBlock.unsupported] placeholders are governed by
-  /// [keepPlaceholders] instead.
+  /// [keepPlaceholders] instead, and keep a `url` only when it is allowed as
+  /// a [link].
   final Set<String>? allowedEmbedTypes;
 
   /// Whether rejected content becomes an [EmbedBlock.unsupported]
   /// placeholder instead of disappearing.
   final bool keepPlaceholders;
 
-  /// The URL relative links and images resolve against. Without it,
-  /// relative images are dropped and relative links are kept as they are.
+  /// The URL relative links and images resolve against. Without it, relative
+  /// links are kept as they are, and relative images are dropped unless
+  /// [allowRelativeImages] is on.
   final Uri? baseUrl;
 
   /// How deeply blocks may nest. Deeper blocks are dropped.
@@ -62,12 +79,13 @@ final class ContentPolicy {
     if (!uri.hasScheme) {
       if (uri.hasAuthority) return null;
       final base = baseUrl;
-      return base == null ? uri : _link(base.resolveUri(uri));
+      return base == null ? uri : _link(_stored(base.resolveUri(uri)));
     }
     return _link(uri);
   }
 
-  Uri? _link(Uri uri) {
+  Uri? _link(Uri? uri) {
+    if (uri == null) return null;
     final scheme = uri.scheme.toLowerCase();
     if (scheme == 'data') return null;
     return allowedSchemes.contains(scheme) ? uri : null;
@@ -80,8 +98,10 @@ final class ContentPolicy {
     if (uri == null) return null;
     if (!uri.hasScheme) {
       final base = baseUrl;
-      if (base == null || uri.hasAuthority) return null;
-      uri = base.resolveUri(uri);
+      if (uri.hasAuthority) return null;
+      if (base == null) return allowRelativeImages ? uri : null;
+      uri = _stored(base.resolveUri(uri));
+      if (uri == null) return null;
     }
     final scheme = uri.scheme.toLowerCase();
     if (scheme == 'data') {
@@ -121,6 +141,28 @@ final class ContentPolicy {
   );
 }
 
+/// The [attributes] an embed of [type] may keep under [policy].
+///
+/// The `url` of an [EmbedBlock.unsupported] placeholder is a link that a
+/// renderer offers to open, so one that [policy] rejects is removed. What the
+/// attributes of other embeds mean is up to the app that renders them.
+@internal
+Map<String, Object?> checkedAttributes(
+  ContentPolicy policy,
+  String type,
+  Map<String, Object?> attributes,
+) {
+  if (type != EmbedBlock.unsupported || !attributes.containsKey('url')) {
+    return attributes;
+  }
+  final url = attributes['url'];
+  final link = url is String ? policy.link(url) : null;
+  return {
+    for (final MapEntry(:key, :value) in attributes.entries)
+      if (key != 'url') key: value else if (link != null) key: '$link',
+  };
+}
+
 final class _Sanitizer {
   _Sanitizer(this.policy) : budget = policy.maxBlocks;
 
@@ -133,7 +175,10 @@ final class _Sanitizer {
       if (budget == 0) break;
       if (depth > policy.maxDepth) {
         final stub = policy.placeholder(id: block.id, source: 'depth');
-        if (stub != null) kept.add(stub);
+        if (stub != null) {
+          kept.add(stub);
+          budget--;
+        }
         continue;
       }
       budget--;
@@ -146,10 +191,12 @@ final class _Sanitizer {
   List<Span> spans(List<Span> spans) => [
     for (final span in spans)
       if (span.link case final target?)
-        Span(span.text, marks: span.marks, link: policy.link('$target'))
+        Span(span.text, marks: span.marks, link: link(target))
       else
         span,
   ];
+
+  Uri? link(Uri? target) => target == null ? null : policy.link('$target');
 
   Block? block(Block block, int depth) {
     List<Block> inner(List<Block> children) => blocks(children, depth + 1);
@@ -163,7 +210,10 @@ final class _Sanitizer {
         level: level,
         spans: spans(block.spans),
       ),
-      ListBlock() => block.withChildren(inner(block.items)),
+      // A placeholder for an item that is too deep can't be in a list.
+      ListBlock() => block.withChildren([
+        ...inner(block.items).whereType<ListItem>(),
+      ]),
       ListItem() => block.withChildren(inner(block.children)),
       QuoteBlock() => block.withChildren(inner(block.children)),
       CalloutBlock(:final id, :final tone) => CalloutBlock(
@@ -178,7 +228,7 @@ final class _Sanitizer {
         initiallyExpanded: initiallyExpanded,
         children: inner(block.children),
       ),
-      CodeBlock() || DividerBlock() => block,
+      CodeBlock() || MathBlock() || DividerBlock() => block,
       ImageBlock(:final id, :final url, :final alt) => switch (policy.image(
         '$url',
       )) {
@@ -187,6 +237,7 @@ final class _Sanitizer {
           id: id,
           url: allowed,
           alt: alt,
+          link: link(block.link),
           width: block.width,
           height: block.height,
         ),
@@ -202,7 +253,12 @@ final class _Sanitizer {
       ),
       EmbedBlock(:final id, :final type) =>
         policy.allowsEmbed(type)
-            ? block.withChildren(inner(block.children))
+            ? EmbedBlock(
+                id: id,
+                type: type,
+                attributes: checkedAttributes(policy, type, block.attributes),
+                children: inner(block.children),
+              )
             : policy.placeholder(id: id, source: type),
     };
   }
@@ -211,5 +267,23 @@ final class _Sanitizer {
 Uri? _parse(String raw) {
   final trimmed = raw.trim();
   if (trimmed.isEmpty) return null;
-  return Uri.tryParse(trimmed);
+  final uri = Uri.tryParse(trimmed);
+  return uri == null ? null : _stored(uri);
+}
+
+/// [uri] as it reads once it is written down, or null when it does not.
+///
+/// [Uri] normalizes each part but not what that makes of the whole. It turns
+/// `/.//example.com` into `//example.com`, a path that names a host as soon as
+/// anyone opens it.
+Uri? _stored(Uri uri) {
+  var text = '$uri';
+  // One round settles all but the strangest URLs.
+  for (var i = 0; i < 4; i++) {
+    final read = Uri.tryParse(text);
+    if (read == null) return null;
+    if ('$read' == text) return read;
+    text = '$read';
+  }
+  return null;
 }

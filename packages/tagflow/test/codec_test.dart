@@ -12,6 +12,7 @@ void main() {
           Span('plain '),
           Span('bold', marks: const {Mark.strong}),
           Span('link', link: Uri.parse('https://example.com')),
+          Span('x^2', marks: const {Mark.math}),
         ],
       ),
       ListBlock(
@@ -44,7 +45,14 @@ void main() {
         initiallyExpanded: true,
         children: [CodeBlock(id: 'code', text: 'x = 1', language: 'dart')],
       ),
-      ImageBlock(id: 'img', url: Uri.parse('https://e.com/a.png'), alt: 'A'),
+      MathBlock(id: 'm', tex: r'\frac{a}{b}'),
+      ImageBlock(
+        id: 'img',
+        url: Uri.parse('https://e.com/a.png'),
+        alt: 'A',
+        link: Uri.parse('https://e.com'),
+        width: 20,
+      ),
       TableBlock(
         id: 't',
         columns: const [ColumnAlignment.start, ColumnAlignment.end],
@@ -139,6 +147,42 @@ void main() {
         ]),
         '/body/blocks/0/spans/0/marks/0',
       );
+    });
+
+    test('JSON that nests too deeply', () {
+      Object? json = {'type': 'divider', 'id': 'x'};
+      for (var i = 0; i < 100000; i++) {
+        json = {
+          'type': 'quote',
+          'id': 'q$i',
+          'children': [json],
+        };
+      }
+      rejects(envelope([json]), '');
+      expect(
+        () => TagflowJson.decodeBlock(json),
+        throwsA(isA<DecodeException>()),
+      );
+    });
+
+    test('an image size that is not positive and finite', () {
+      for (final (width, path) in [
+        (0, '/body/blocks/0'),
+        (-5, '/body/blocks/0'),
+        (double.infinity, ''),
+      ]) {
+        rejects(
+          envelope([
+            {
+              'type': 'image',
+              'id': 'i',
+              'url': 'https://e.com',
+              'width': width,
+            },
+          ]),
+          path,
+        );
+      }
     });
 
     test('duplicate ids', () {

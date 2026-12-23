@@ -1,6 +1,7 @@
 import 'package:kata/kata.dart';
 import 'package:meta/meta.dart';
 import 'package:tagflow/tagflow.dart';
+import 'package:tagflow_kata/src/reader_strings.dart';
 
 /// Something the reading cursor can stop on inside a reading unit.
 ///
@@ -24,14 +25,24 @@ final class ReadTarget extends TagflowTarget {
   const ReadTarget({required super.label}) : super(id: 'read');
 }
 
-/// A link inside a unit's text.
+/// A link inside a unit's text, or the link of an image.
 final class LinkTarget extends TagflowTarget {
   /// Creates a stop for the [index]th link of a unit, pointing at [url].
   const LinkTarget({
     required int index,
     required this.url,
-    required String text,
-  }) : super(id: 'link.$index', label: 'Link, $text');
+    required this.blockId,
+    required this.position,
+    required super.label,
+  }) : super(id: 'link.$index');
+
+  /// The block whose text holds the link. It can be inside the unit, as a
+  /// paragraph is inside its list item.
+  final String blockId;
+
+  /// The position of the link among the links in the text of [blockId],
+  /// counted from 0, or null when that block is an image.
+  final int? position;
 
   /// Where the link goes.
   final Uri url;
@@ -40,11 +51,7 @@ final class LinkTarget extends TagflowTarget {
 /// The checkbox of a task list item.
 final class TaskTarget extends TagflowTarget {
   /// Creates the checkbox stop of [item].
-  TaskTarget(this.item)
-    : super(
-        id: 'task',
-        label: item.checked! ? 'Checkbox, checked' : 'Checkbox, not checked',
-      );
+  const TaskTarget(this.item, {required super.label}) : super(id: 'task');
 
   /// The task item, whose [ListItem.checked] is not null.
   final ListItem item;
@@ -53,8 +60,11 @@ final class TaskTarget extends TagflowTarget {
 /// The toggle of a disclosure.
 final class DisclosureTarget extends TagflowTarget {
   /// Creates the toggle stop of the disclosure [blockId].
-  const DisclosureTarget({required this.blockId, required this.expanded})
-    : super(id: 'toggle', label: expanded ? 'Collapse' : 'Expand');
+  const DisclosureTarget({
+    required this.blockId,
+    required this.expanded,
+    required super.label,
+  }) : super(id: 'toggle');
 
   /// The disclosure's block id.
   final String blockId;
@@ -63,12 +73,12 @@ final class DisclosureTarget extends TagflowTarget {
   final bool expanded;
 }
 
-/// The copy button of a code block.
+/// The copy button of a code block, or the TeX source of display math.
 final class CopyTarget extends TagflowTarget {
   /// Creates the copy stop for [text].
-  const CopyTarget(this.text) : super(id: 'copy', label: 'Copy code');
+  const CopyTarget(this.text, {required super.label}) : super(id: 'copy');
 
-  /// The code to copy.
+  /// The code or TeX to copy.
   final String text;
 }
 
@@ -161,17 +171,24 @@ final class ToggleDisclosure extends TagflowAction {
 /// Whoever creates the reader disposes it.
 final class DocumentReader {
   /// Creates a reader of [document], with the disclosures in [expanded]
-  /// open in addition to those the document opens initially.
-  DocumentReader(TagflowDocument document, {Set<String> expanded = const {}})
-    : _document = document,
-      _expanded = {
-        ...expanded,
-        for (final block in document.allBlocks)
-          if (block is DisclosureBlock && block.initiallyExpanded) block.id,
-      } {
-    _units = readingUnits(_document, expanded: _expanded);
+  /// open in addition to those the document opens initially. [strings]
+  /// names what the cursor stops on.
+  DocumentReader(
+    TagflowDocument document, {
+    Set<String> expanded = const {},
+    this.strings = const ReaderStrings(),
+  }) : _document = document,
+       _expanded = {
+         ...expanded,
+         for (final block in document.allBlocks)
+           if (block is DisclosureBlock && block.initiallyExpanded) block.id,
+       } {
+    _units = readingUnits(_document, expanded: _expanded, strings: strings);
     cursor = GroupedCursor(_units.map(_group));
   }
+
+  /// Names what the cursor stops on.
+  final ReaderStrings strings;
 
   /// The kata cursor. Apply intents to it to move; read its state for the
   /// active location.
@@ -203,10 +220,19 @@ final class DocumentReader {
   }
 
   /// Replaces the document, keeping the cursor on the same block when it
-  /// survives, or on its nearest surviving neighbor.
+  /// survives, or on its nearest surviving neighbor. Disclosures stay as the
+  /// reader left them; new ones start as the document says.
   void update(TagflowDocument document) {
+    final previous = _document;
     _document = document;
     _expanded.removeWhere((id) => document.find(id) is! DisclosureBlock);
+    for (final block in document.allBlocks) {
+      if (block is DisclosureBlock &&
+          block.initiallyExpanded &&
+          previous.find(block.id) is! DisclosureBlock) {
+        _expanded.add(block.id);
+      }
+    }
     _refresh();
   }
 
@@ -266,7 +292,7 @@ final class DocumentReader {
   }
 
   void _refresh() {
-    _units = readingUnits(_document, expanded: _expanded);
+    _units = readingUnits(_document, expanded: _expanded, strings: strings);
     cursor.replaceGroups(_units.map(_group));
   }
 
@@ -282,43 +308,94 @@ ChoiceGroup _group(ReadingUnit unit) => ChoiceGroup(
 
 /// The reading units of [document], in reading order.
 ///
-/// Text blocks, list items, code, images with alt text, tables, callout
-/// titles and disclosure summaries are units. Quotes, callouts and lists
-/// are read through to their children. Dividers, decorative images and
-/// embeds are skipped. Children of a disclosure count only when its id is
-/// in [expanded].
+/// Text blocks, list items, code, display math, images with alt text or a link,
+/// tables, callout titles and disclosure summaries are units. Quotes,
+/// callouts and lists are read through to their children. Dividers,
+/// decorative images and embeds are skipped. Children of a disclosure count
+/// only when its id is in [expanded]. [strings] labels each stop.
 List<ReadingUnit> readingUnits(
   TagflowDocument document, {
   Set<String> expanded = const {},
+  ReaderStrings strings = const ReaderStrings(),
 }) {
   final units = <ReadingUnit>[];
+
+  String say(List<Span> spans) => [
+    for (final span in spans)
+      if (span.marks.contains(Mark.math))
+        strings.formula(span.text)
+      else
+        span.text,
+  ].join();
+
+  // One target per run of adjacent spans that share a link, in the text of
+  // each of the blocks.
+  List<LinkTarget> links(Iterable<(String blockId, List<Span> spans)> texts) {
+    final targets = <LinkTarget>[];
+    for (final (blockId, spans) in texts) {
+      var run = <Span>[];
+      var position = 0;
+      void flush() {
+        if (run.firstOrNull?.link case final url?) {
+          targets.add(
+            LinkTarget(
+              index: targets.length,
+              url: url,
+              blockId: blockId,
+              position: position++,
+              label: strings.link(say(run)),
+            ),
+          );
+        }
+        run = [];
+      }
+
+      for (final span in spans) {
+        if (span.link != run.firstOrNull?.link) flush();
+        run.add(span);
+      }
+      flush();
+    }
+    return targets;
+  }
+
+  ReadingUnit textUnit(String id, String label, List<Span> spans) =>
+      ReadingUnit(
+        id: id,
+        targets: [
+          ReadTarget(label: label),
+          ...links([(id, spans)]),
+        ],
+      );
 
   void visit(List<Block> blocks) {
     for (final block in blocks) {
       switch (block) {
         case ParagraphBlock(:final id, :final spans):
-          units.add(_textUnit(id, plainText(spans), spans));
+          units.add(textUnit(id, say(spans), spans));
         case HeadingBlock(:final id, :final level, :final spans):
-          units.add(
-            _textUnit(id, 'Heading level $level, ${plainText(spans)}', spans),
-          );
-        case ListBlock(:final items):
+          units.add(textUnit(id, strings.heading(level, say(spans)), spans));
+        case ListBlock(:final items, :final ordered, :final start):
           for (final (index, item) in items.indexed) {
             final lead = item.children
                 .takeWhile((child) => child is ParagraphBlock)
                 .cast<ParagraphBlock>()
                 .toList();
-            final spans = [for (final p in lead) ...p.spans];
-            final text = plainText(spans);
             units.add(
               ReadingUnit(
                 id: item.id,
                 targets: [
                   ReadTarget(
-                    label: 'Item ${index + 1} of ${items.length}, $text',
+                    label: strings.listItem(
+                      index + 1,
+                      items.length,
+                      lead.map((text) => say(text.spans)).join(' '),
+                      number: ordered ? start + index : null,
+                    ),
                   ),
-                  if (item.checked != null) TaskTarget(item),
-                  ..._links(spans),
+                  if (item.checked case final checked?)
+                    TaskTarget(item, label: strings.task(checked: checked)),
+                  ...links([for (final p in lead) (p.id, p.spans)]),
                 ],
               ),
             );
@@ -327,8 +404,8 @@ List<ReadingUnit> readingUnits(
         case QuoteBlock(:final children):
           visit(children);
         case CalloutBlock(:final id, :final tone, :final title):
-          final name = title.isEmpty ? _toneName(tone) : plainText(title);
-          units.add(_textUnit(id, name, title));
+          final name = title.isEmpty ? strings.callout(tone) : say(title);
+          units.add(textUnit(id, name, title));
           visit(block.children);
         case DisclosureBlock(:final id, :final summary):
           final open = expanded.contains(id);
@@ -336,9 +413,13 @@ List<ReadingUnit> readingUnits(
             ReadingUnit(
               id: id,
               targets: [
-                ReadTarget(label: plainText(summary)),
-                DisclosureTarget(blockId: id, expanded: open),
-                ..._links(summary),
+                ReadTarget(label: say(summary)),
+                DisclosureTarget(
+                  blockId: id,
+                  expanded: open,
+                  label: strings.disclosure(expanded: open),
+                ),
+                ...links([(id, summary)]),
               ],
             ),
           );
@@ -349,22 +430,38 @@ List<ReadingUnit> readingUnits(
             ReadingUnit(
               id: id,
               targets: [
-                ReadTarget(
-                  label: [
-                    'Code',
-                    ?language,
-                    '$lines ${lines == 1 ? 'line' : 'lines'}',
-                  ].join(', '),
-                ),
-                CopyTarget(text),
+                ReadTarget(label: strings.code(lines, language)),
+                CopyTarget(text, label: strings.copyCode),
               ],
             ),
           );
-        case ImageBlock(:final id, :final alt) when alt.isNotEmpty:
+        case MathBlock(:final id, :final tex):
           units.add(
             ReadingUnit(
               id: id,
-              targets: [ReadTarget(label: 'Image, $alt')],
+              targets: [
+                ReadTarget(label: strings.math(tex)),
+                CopyTarget(tex, label: strings.copyMath),
+              ],
+            ),
+          );
+        case ImageBlock(:final id, :final alt, :final link)
+            when alt.isNotEmpty || link != null:
+          final name = alt.isEmpty ? '$link' : alt;
+          units.add(
+            ReadingUnit(
+              id: id,
+              targets: [
+                ReadTarget(label: strings.image(name)),
+                if (link != null)
+                  LinkTarget(
+                    index: 0,
+                    url: link,
+                    blockId: id,
+                    position: null,
+                    label: strings.link(name),
+                  ),
+              ],
             ),
           );
         case TableBlock(:final id, :final rows, :final columns):
@@ -372,13 +469,10 @@ List<ReadingUnit> readingUnits(
             ReadingUnit(
               id: id,
               targets: [
-                ReadTarget(
-                  label:
-                      'Table, ${rows.length} rows, ${columns.length} columns',
-                ),
-                ..._links([
+                ReadTarget(label: strings.table(rows.length, columns.length)),
+                ...links([
                   for (final child in block.children)
-                    if (child is ParagraphBlock) ...child.spans,
+                    if (child is ParagraphBlock) (child.id, child.spans),
                 ]),
               ],
             ),
@@ -392,44 +486,3 @@ List<ReadingUnit> readingUnits(
   visit(document.blocks);
   return units;
 }
-
-ReadingUnit _textUnit(String id, String label, List<Span> spans) => ReadingUnit(
-  id: id,
-  targets: [
-    ReadTarget(label: label),
-    ..._links(spans),
-  ],
-);
-
-/// One target per run of adjacent spans that share a link.
-List<LinkTarget> _links(List<Span> spans) {
-  final links = <LinkTarget>[];
-  Uri? current;
-  final text = StringBuffer();
-  void flush() {
-    if (current case final url?) {
-      links.add(
-        LinkTarget(index: links.length, url: url, text: text.toString()),
-      );
-    }
-    text.clear();
-  }
-
-  for (final span in spans) {
-    if (span.link != current) {
-      flush();
-      current = span.link;
-    }
-    if (current != null) text.write(span.text);
-  }
-  flush();
-  return links;
-}
-
-String _toneName(CalloutTone tone) => switch (tone) {
-  CalloutTone.note => 'Note',
-  CalloutTone.tip => 'Tip',
-  CalloutTone.important => 'Important',
-  CalloutTone.warning => 'Warning',
-  CalloutTone.caution => 'Caution',
-};

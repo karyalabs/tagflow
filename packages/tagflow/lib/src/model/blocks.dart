@@ -14,6 +14,12 @@ void _checkId(String id) {
   }
 }
 
+void _checkSize(double? size, String name) {
+  if (size != null && !(size > 0 && size.isFinite)) {
+    throw ArgumentError.value(size, name, 'must be positive and finite');
+  }
+}
+
 /// A block of content with a stable [id].
 ///
 /// The hierarchy is sealed, so a `switch` over a [Block] is exhaustive and a
@@ -65,9 +71,10 @@ final class ParagraphBlock extends Block {
 
   @override
   bool operator ==(Object other) =>
+      identical(this, other) ||
       other is ParagraphBlock &&
-      other.id == id &&
-      _spans.equals(other.spans, spans);
+          other.id == id &&
+          _spans.equals(other.spans, spans);
 
   @override
   int get hashCode => Object.hash(id, _spans.hash(spans));
@@ -93,10 +100,11 @@ final class HeadingBlock extends Block {
 
   @override
   bool operator ==(Object other) =>
+      identical(this, other) ||
       other is HeadingBlock &&
-      other.id == id &&
-      other.level == level &&
-      _spans.equals(other.spans, spans);
+          other.id == id &&
+          other.level == level &&
+          _spans.equals(other.spans, spans);
 
   @override
   int get hashCode => Object.hash(id, level, _spans.hash(spans));
@@ -145,11 +153,12 @@ final class ListBlock extends ContainerBlock {
 
   @override
   bool operator ==(Object other) =>
+      identical(this, other) ||
       other is ListBlock &&
-      other.id == id &&
-      other.ordered == ordered &&
-      other.start == start &&
-      _blocks.equals(other.items, items);
+          other.id == id &&
+          other.ordered == ordered &&
+          other.start == start &&
+          _blocks.equals(other.items, items);
 
   @override
   int get hashCode => Object.hash(id, ordered, start, _blocks.hash(items));
@@ -177,10 +186,11 @@ final class ListItem extends ContainerBlock {
 
   @override
   bool operator ==(Object other) =>
+      identical(this, other) ||
       other is ListItem &&
-      other.id == id &&
-      other.checked == checked &&
-      _blocks.equals(other.children, children);
+          other.id == id &&
+          other.checked == checked &&
+          _blocks.equals(other.children, children);
 
   @override
   int get hashCode => Object.hash(id, checked, _blocks.hash(children));
@@ -202,9 +212,10 @@ final class QuoteBlock extends ContainerBlock {
 
   @override
   bool operator ==(Object other) =>
+      identical(this, other) ||
       other is QuoteBlock &&
-      other.id == id &&
-      _blocks.equals(other.children, children);
+          other.id == id &&
+          _blocks.equals(other.children, children);
 
   @override
   int get hashCode => Object.hash(id, _blocks.hash(children));
@@ -256,11 +267,12 @@ final class CalloutBlock extends ContainerBlock {
 
   @override
   bool operator ==(Object other) =>
+      identical(this, other) ||
       other is CalloutBlock &&
-      other.id == id &&
-      other.tone == tone &&
-      _spans.equals(other.title, title) &&
-      _blocks.equals(other.children, children);
+          other.id == id &&
+          other.tone == tone &&
+          _spans.equals(other.title, title) &&
+          _blocks.equals(other.children, children);
 
   @override
   int get hashCode =>
@@ -299,11 +311,12 @@ final class DisclosureBlock extends ContainerBlock {
 
   @override
   bool operator ==(Object other) =>
+      identical(this, other) ||
       other is DisclosureBlock &&
-      other.id == id &&
-      other.initiallyExpanded == initiallyExpanded &&
-      _spans.equals(other.summary, summary) &&
-      _blocks.equals(other.children, children);
+          other.id == id &&
+          other.initiallyExpanded == initiallyExpanded &&
+          _spans.equals(other.summary, summary) &&
+          _blocks.equals(other.children, children);
 
   @override
   int get hashCode => Object.hash(
@@ -337,18 +350,43 @@ final class CodeBlock extends Block {
   int get hashCode => Object.hash(id, text, language);
 }
 
+/// Display math, set on its own line.
+///
+/// Math inside a line of text is a span with [Mark.math] instead.
+final class MathBlock extends Block {
+  /// Creates display math from [tex].
+  MathBlock({required String id, required this.tex}) : super(id);
+
+  /// The TeX source, such as `E = mc^2`, without delimiters.
+  final String tex;
+
+  @override
+  bool operator ==(Object other) =>
+      other is MathBlock && other.id == id && other.tex == tex;
+
+  @override
+  int get hashCode => Object.hash(id, tex);
+}
+
 /// An image with a text alternative.
 final class ImageBlock extends Block {
   /// Creates an image loaded from [url] and described by [alt].
   ///
   /// An empty [alt] marks the image as decorative, so screen readers skip it.
+  ///
+  /// Throws an [ArgumentError] when [width] or [height] is not a positive,
+  /// finite number.
   ImageBlock({
     required String id,
     required this.url,
     this.alt = '',
+    this.link,
     this.width,
     this.height,
-  }) : super(id);
+  }) : super(id) {
+    _checkSize(width, 'width');
+    _checkSize(height, 'height');
+  }
 
   /// Where the image loads from.
   final Uri url;
@@ -356,6 +394,10 @@ final class ImageBlock extends Block {
   /// The text alternative, read by screen readers and shown if the image
   /// fails to load.
   final String alt;
+
+  /// Where a tap on the image leads, as for a badge in a README, or null when
+  /// it leads nowhere.
+  final Uri? link;
 
   /// The intended width in logical pixels, when known.
   final double? width;
@@ -369,11 +411,12 @@ final class ImageBlock extends Block {
       other.id == id &&
       other.url == url &&
       other.alt == alt &&
+      other.link == link &&
       other.width == width &&
       other.height == height;
 
   @override
-  int get hashCode => Object.hash(id, url, alt, width, height);
+  int get hashCode => Object.hash(id, url, alt, link, width, height);
 }
 
 /// A thematic break between sections.
@@ -416,6 +459,7 @@ final class TableCell {
 
   @override
   bool operator ==(Object other) =>
+      identical(this, other) ||
       other is TableCell && _blocks.equals(other.children, children);
 
   @override
@@ -466,11 +510,15 @@ final class TableBlock extends Block {
 
   @override
   bool operator ==(Object other) =>
+      identical(this, other) ||
       other is TableBlock &&
-      other.id == id &&
-      other.headerRows == headerRows &&
-      const ListEquality<ColumnAlignment>().equals(other.columns, columns) &&
-      const DeepCollectionEquality().equals(other.rows, rows);
+          other.id == id &&
+          other.headerRows == headerRows &&
+          const ListEquality<ColumnAlignment>().equals(
+            other.columns,
+            columns,
+          ) &&
+          const DeepCollectionEquality().equals(other.rows, rows);
 
   @override
   int get hashCode => Object.hash(
@@ -534,11 +582,12 @@ final class EmbedBlock extends ContainerBlock {
 
   @override
   bool operator ==(Object other) =>
+      identical(this, other) ||
       other is EmbedBlock &&
-      other.id == id &&
-      other.type == type &&
-      _json.equals(other.attributes, attributes) &&
-      _blocks.equals(other.children, children);
+          other.id == id &&
+          other.type == type &&
+          _json.equals(other.attributes, attributes) &&
+          _blocks.equals(other.children, children);
 
   @override
   int get hashCode =>

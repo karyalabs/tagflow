@@ -21,9 +21,10 @@ A Dart pub workspace driven by Melos (root `pubspec.yaml`):
 
 | Path | What it is |
 | --- | --- |
-| `packages/tagflow` | Pure Dart: model, JSON codec, content policy, Markdown and HTML adapters |
-| `packages/tagflow_flutter` | Renderer: `TagflowView`, `TagflowRegistry`, `TagflowTheme`, semantics |
+| `packages/tagflow` | Pure Dart: model, JSON codec, content policy, Markdown, HTML and plain text, builders and editing, code highlighting |
+| `packages/tagflow_flutter` | Renderer: `TagflowView`, `TagflowScope`, `TagflowRegistry`, `TagflowTheme`, semantics; example app in `example/` |
 | `packages/tagflow_kata` | kata bridge: `DocumentReader` cursor and `TagflowReaderView` |
+| `packages/tagflow_math` | LaTeX math: parser, TeX layout, `TagflowMath`, and the `tagflowMath` registry extension |
 
 The Flutter version is pinned in `.fvmrc`, and CI reads the same file. The
 SDK floor is Flutter 3.50.0 and the Dart 3.14 it ships with, for every
@@ -38,6 +39,7 @@ dart pub get
 dart run melos bootstrap
 dart run melos run validate        # analyze + format check + tests (what CI runs)
 dart run melos run goldens:update  # regenerate baselines (Linux, Flutter from .fvmrc)
+dart run tool/check_readme_snippets.dart  # after changing a README or a public API
 ```
 
 `dart run melos run validate` must pass before a PR is ready.
@@ -69,11 +71,27 @@ dart run melos run goldens:update  # regenerate baselines (Linux, Flutter from .
   extensions, then built-ins, then the fallback. Builders render children
   through `TagflowBlockContext.render` so precedence holds at every depth.
   Every block is keyed by its id. Semantics are part of each built-in.
+  What people select, focus or hover goes through `TagflowSelectable`,
+  `LinkedText` and `Control`, so copying and the keyboard work everywhere.
+  App-wide settings (theme, registry, highlighter, image resolver, strings)
+  live on `TagflowScope`; what differs per view (callbacks) stays on the
+  view. A block is rebuilt only when it or its `ViewScope` changes, so
+  anything new that affects rendering must be part of that equality. Words
+  on screen or in semantics come from `TagflowStrings`. The package uses the
+  widgets library only, never Material.
 - **Patches** (`tagflow/lib/src/patch/`). A `DocumentPatch` is kiso's
   `Patch<TreeOp<Block>>`: `replace`, `insert`, `remove` and `move` by block
   id, based on a revision. `document.apply(patch)` returns a kiso `Result`
   (`changed`, `stale`, `unknown`, `invalid`) and applies all or nothing.
-  `MarkdownStream` publishes one patch per update.
+  `MarkdownStream` publishes one patch per update, parses only the open end
+  of the text, and ends equal to `MarkdownAdapter().parse(text)`.
+- **Writing** (`package:tagflow/editing.dart`). `MarkdownSelection` has the
+  edits of a Markdown text field as pure functions, and `markdownRuns` its
+  styling. `TagflowMarkdownField` only connects them to `EditableText`: put
+  behavior in the core, where a table of `'a‹›b'` texts tests it.
+- **Files** (`MarkdownFile`). A Markdown text with its document. An edit
+  rewrites only the source of what changed and is checked by parsing the
+  result. `MarkdownWriter` writes a whole document anew.
 - **Shared types.** Envelopes, revisions, result codes, decode errors and
   tree patches come from `kiso`; do not add local copies.
 - **Dependencies on sibling repos.** During development, kiso (and later
@@ -107,8 +125,10 @@ dart run melos run goldens:update  # regenerate baselines (Linux, Flutter from .
   `'should keep unchanged block state after an update'`.
 - Cover empty input, deep nesting, policy rejections and id collisions where
   they apply.
-- Goldens (tag `golden`) live in `tagflow_flutter/test/goldens/`, load the
-  bundled fonts, and are rendered on Linux with the pinned Flutter.
+- Goldens (tag `golden`) live in `test/goldens/` of `tagflow_flutter` and
+  `tagflow_math`, load the bundled fonts, and are rendered on Linux with the
+  pinned Flutter. `goldens:update` covers `tagflow_flutter`; in
+  `tagflow_math` run `flutter test --tags golden --update-goldens`.
 
 ## Releases
 
