@@ -17,33 +17,133 @@ enum FencePart {
 }
 
 /// A line of a text: where it starts and ends, and where the next one starts.
-/// The line break between them is not part of it.
-typedef SourceLine = ({int start, int end, int next, FencePart? fence});
+/// The line break between them is not part of it. After the markers of the
+/// quotes that it is in, it goes on at `inside`.
+typedef SourceLine = ({
+  int start,
+  int inside,
+  int end,
+  int next,
+  FencePart? fence,
+});
 
 /// The lines of the Markdown [s]. The last one can be empty.
+///
+/// It follows quotes and lists, as a code block ends with what it is in.
 Iterable<SourceLine> sourceLines(String s) sync* {
+  // Where the text of the list items starts that a line can be in, and the
+  // fence of the code block, which is in some of them.
+  final items = <int>[];
+  var quotes = 0;
   String? open;
   for (var start = 0; ;) {
     final newline = s.indexOf('\n', start);
-    final end = newline < 0 ? s.length : newline;
     final next = newline < 0 ? s.length : newline + 1;
-    final fence = fenceAt(s, _skipSpaces(s, start, end), end);
-    final FencePart? part;
-    if (open == null) {
-      part = fence == null ? null : FencePart.open;
-      open = fence;
-    } else if (fence != null &&
-        fence.startsWith(open) &&
-        s.substring(start, end).trim() == fence) {
-      part = FencePart.close;
-      open = null;
-    } else {
-      part = FencePart.code;
+    var end = newline < 0 ? s.length : newline;
+    if (newline > start && s.codeUnitAt(end - 1) == 0x0D) end--;
+
+    var (inside, depth) = _quotesEnd(
+      s,
+      start,
+      end,
+      open == null ? null : quotes,
+    );
+    var text = _skipSpaces(s, inside, end);
+    var column = _columns(s, inside, text);
+    FencePart? part;
+    if (open != null) {
+      if (depth < quotes || text < end && column < (items.lastOrNull ?? 0)) {
+        open = null;
+        (inside, depth) = _quotesEnd(s, start, end, null);
+        text = _skipSpaces(s, inside, end);
+        column = _columns(s, inside, text);
+      } else if (fenceAt(s, text, end) case final fence?
+          when fence.startsWith(open) &&
+              s.substring(text, end).trimRight() == fence) {
+        part = FencePart.close;
+        open = null;
+      } else {
+        part = FencePart.code;
+      }
     }
-    yield (start: start, end: end, next: next, fence: part);
+    if (part == null) {
+      if (depth != quotes) items.clear();
+      quotes = depth;
+      if (text < end) {
+        while (items.isNotEmpty && items.last > column) {
+          items.removeLast();
+        }
+        // Four spaces more than what it is in make code, or a line of the
+        // paragraph above, but no list or fence.
+        while (column - (items.lastOrNull ?? 0) < 4) {
+          final marker = _listMarkerEnd(s, text, end);
+          if (marker == text) {
+            open = fenceAt(s, text, end);
+            if (open != null) part = FencePart.open;
+            break;
+          }
+          final after = _skipSpaces(s, marker, end);
+          final gap = _columns(s, marker, after);
+          final isEmpty = after == end;
+          column += marker - text;
+          items.add(column + (isEmpty || gap > 4 ? 1 : gap));
+          if (isEmpty) break;
+          column += gap;
+          text = after;
+        }
+      }
+    }
+    yield (start: start, inside: inside, end: end, next: next, fence: part);
     if (newline < 0) return;
     start = next;
   }
+}
+
+/// Where the line goes on after the markers of at most [most] quotes, and how
+/// many there are.
+(int, int) _quotesEnd(String s, int start, int end, int? most) {
+  var inside = start;
+  var count = 0;
+  while (count != most) {
+    var i = inside;
+    while (i < end && i < inside + 3 && s.codeUnitAt(i) == _space) {
+      i++;
+    }
+    if (i == end || s.codeUnitAt(i) != 0x3E) break;
+    i++;
+    if (i < end && _isSpace(s.codeUnitAt(i))) i++;
+    inside = i;
+    count++;
+  }
+  return (inside, count);
+}
+
+/// The end of the marker of a list item at [i], or [i] when there is none.
+int _listMarkerEnd(String s, int i, int end) {
+  if (i == end || isBreakAt(s, i, end)) return i;
+  var j = i;
+  final c = s.codeUnitAt(j);
+  if (c == 0x2D || c == 0x2A || c == 0x2B) {
+    j++;
+  } else {
+    while (j < end && j < i + 9 && _isDigit(s.codeUnitAt(j))) {
+      j++;
+    }
+    if (j == i || j == end) return i;
+    final delimiter = s.codeUnitAt(j);
+    if (delimiter != 0x2E && delimiter != 0x29) return i;
+    j++;
+  }
+  return j == end || _isSpace(s.codeUnitAt(j)) ? j : i;
+}
+
+/// How wide the blanks from [start] to [end] are. A tab counts as four.
+int _columns(String s, int start, int end) {
+  var columns = 0;
+  for (var i = start; i < end; i++) {
+    columns += s.codeUnitAt(i) == 0x09 ? 4 : 1;
+  }
+  return columns;
 }
 
 /// The fence that opens at [i], such as "```", or null.
@@ -55,7 +155,14 @@ String? fenceAt(String s, int i, int end) {
   while (j < end && s.codeUnitAt(j) == c) {
     j++;
   }
-  return j - i >= 3 ? s.substring(i, j) : null;
+  if (j - i < 3) return null;
+  // With a backtick after them, the backticks are around code in a line.
+  if (c == 0x60) {
+    for (var k = j; k < end; k++) {
+      if (s.codeUnitAt(k) == c) return null;
+    }
+  }
+  return s.substring(i, j);
 }
 
 /// Whether the line is a heading from [i] on, such as `## Title`.

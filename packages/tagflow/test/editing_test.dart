@@ -46,6 +46,13 @@ void main() {
         '- ‹a\n- [x] b\n\n## c›': '- **‹a**\n- [x] **b**\n\n## **c›**',
         '- **‹a**\n- **b›**': '- ‹a\n- b›',
         '```\n‹a›\n```': '```\n‹a›\n```',
+        '> ```\n> ‹a›\n> ```': '> ```\n> ‹a›\n> ```',
+        '```a``` b\n‹c›': '```a``` b\n**‹c›**',
+        // A link is not split, and its target is no text.
+        'a [‹b c](u) d›': 'a **[‹b c](u) d›**',
+        '[‹b› c](u)': '[**‹b›** c](u)',
+        '[a](x‹›y)': '**[a](x‹›y)**',
+        '| ‹a | b› |\n| - | - |': '| ‹a | b› |\n| - | - |',
       },
     );
 
@@ -90,6 +97,8 @@ void main() {
         _read(marked).paste('https://a.com');
     expect(_write(paste('see ‹this›')), 'see [this](https://a.com)‹›');
     expect(_write(paste('see ‹›')), 'see https://a.com‹›');
+    expect(_write(paste('`see ‹this›`')), '`see https://a.com‹›`');
+    expect(_write(paste('‹see [this](u)›')), 'https://a.com‹›');
     expect(_write(paste('‹https://b.com›')), 'https://a.com‹›');
     expect(_write(_read('a ‹b›').paste('c')), 'a c‹›');
   });
@@ -113,6 +122,10 @@ void main() {
     '***‹›': '***\n‹›',
     '```\n  a‹›\n```': '```\n  a\n  ‹›\n```',
     '```‹›': '```\n‹›',
+    '- ```‹›': '- ```\n  ‹›',
+    '> ```\n> a‹›': '> ```\n> a\n> ‹›',
+    // A wider number moves what its item holds.
+    '8. a‹›\n9. b\n   - c': '8. a\n9. ‹›\n10. b\n    - c',
   });
 
   _table('should move an item in with what it holds', (it) => it.indent(), {
@@ -121,6 +134,7 @@ void main() {
     '1. a\n   1. x\n2. b‹›': '1. a\n   1. x\n   2. b‹›',
     '- a\n- ‹b\n- c›': '- a\n  - ‹b\n  - c›',
     '> - a\n> - ‹›': '> - a\n>   - ‹›',
+    '> - a\n> - ‹b\nc›': '> - a\n>   - ‹b\nc›',
     // There is nothing to put it under.
     '- a‹›': '- a‹›',
     '- a\n  - b‹›': '- a\n  - b‹›',
@@ -131,6 +145,8 @@ void main() {
   _table('should move an item out with what it holds', (it) => it.outdent(), {
     '- a\n  - b‹›\n    - c\n- d': '- a\n- b‹›\n  - c\n- d',
     '1. a\n   1. b‹›\n2. c': '1. a\n2. b‹›\n3. c',
+    '9. a\n   1. b‹›\n      - c': '9. a\n10. b‹›\n    - c',
+    '- a\n‹  - b\n- c›\n\n  d': '- a\n‹- b\n- c›\n\n  d',
     '- a‹›': '- a‹›',
     '```\n  a‹›\n```': '```\na‹›\n```',
   });
@@ -157,6 +173,20 @@ void main() {
     }
     expect(run((it) => it.toggleTask(), '- [ ] a‹›'), '- [x] a‹›');
     expect(run((it) => it.toggleTask(), '- a‹›'), '- a‹›');
+  });
+
+  _table('should keep apart what a line was in', (it) => it.toggleBullets(), {
+    '- a\n- ‹b›\n- c': '- a\n\n‹b›\n- c',
+    'a\n‹b›\nc': 'a\n- ‹b›\n\nc',
+    'a\n‹›': 'a\n\n- ‹›',
+    '1. ‹a\n   1. b›': '- ‹a\n  - b›',
+    '‹a\r\n\r\nb›': '- ‹a\r\n\r\n- b›',
+  });
+
+  _table('should quote whole blocks', (it) => it.toggleQuote(), {
+    '> a\n> ‹b›': '> a\n\n‹b›',
+    'a\n‹b›\nc': 'a\n> ‹b›\n\nc',
+    '```\n‹a›\n```': '> ```\n> ‹a›\n> ```',
   });
 
   test('should tell how the source looks', () {

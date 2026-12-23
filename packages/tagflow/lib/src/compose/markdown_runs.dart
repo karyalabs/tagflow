@@ -88,32 +88,51 @@ List<MarkdownRun> markdownRuns(
 }) {
   final runs = _Runs();
   var language = '';
-  int? codeStart;
-  void endCode(int end) {
-    if (codeStart case final start?) {
-      final code = source.substring(start, end);
-      for (final token in highlighter.highlight(code, language: language)) {
-        runs.add(MarkdownRun(token.text, code: token.kind));
+  final code = StringBuffer();
+  // The markers of quotes that code is in, by where they are in it.
+  final markers = <(int, String)>[];
+  void endCode() {
+    var at = 0;
+    var next = 0;
+    for (final token in highlighter.highlight('$code', language: language)) {
+      var text = token.text;
+      while (next < markers.length && markers[next].$1 < at + text.length) {
+        final (place, marker) = markers[next++];
+        runs
+          ..add(MarkdownRun(text.substring(0, place - at), code: token.kind))
+          ..add(MarkdownRun(marker, isSyntax: true));
+        text = text.substring(place - at);
+        at = place;
       }
+      runs.add(MarkdownRun(text, code: token.kind));
+      at += text.length;
     }
-    codeStart = null;
+    for (final (_, marker) in markers.skip(next)) {
+      runs.add(MarkdownRun(marker, isSyntax: true));
+    }
+    code.clear();
+    markers.clear();
   }
 
-  for (final (:start, :end, :next, :fence) in sourceLines(source)) {
-    switch (fence) {
-      case FencePart.code:
-        codeStart ??= start;
-      case FencePart.open || FencePart.close:
-        endCode(start);
-        final line = source.substring(start, next);
-        language = line.trim().replaceFirst(RegExp('^[`~]+'), '').trim();
-        runs.add(MarkdownRun(line, isSyntax: true));
-      case null:
-        _readLine(source, start, end, runs);
-        runs.add(MarkdownRun(source.substring(end, next)));
+  for (final (:start, :inside, :end, :next, :fence) in sourceLines(source)) {
+    if (fence == FencePart.code) {
+      if (inside > start) {
+        markers.add((code.length, source.substring(start, inside)));
+      }
+      code.write(source.substring(inside, next));
+      continue;
+    }
+    if (code.isNotEmpty || markers.isNotEmpty) endCode();
+    if (fence == null) {
+      _readLine(source, start, end, runs);
+      runs.add(MarkdownRun(source.substring(end, next)));
+    } else {
+      final info = source.substring(markersEnd(source, inside, end), end);
+      language = info.trim().replaceFirst(RegExp('^[`~]+'), '').trim();
+      runs.add(MarkdownRun(source.substring(start, next), isSyntax: true));
     }
   }
-  endCode(source.length);
+  if (code.isNotEmpty || markers.isNotEmpty) endCode();
   return runs.finish();
 }
 
@@ -153,6 +172,9 @@ const _syntax = 32;
 
 void _readText(String s, int start, int end, int? heading, _Runs runs) {
   if (start == end) return;
+  if (!s.substring(start, end).contains(_special)) {
+    return runs.add(MarkdownRun(s.substring(start, end), heading: heading));
+  }
   final line = MarkdownLine(s, start, end);
   // How many of each look start at a character, less how many end there. Looks
   // nest, and adding them up character by character would take a line of
@@ -223,6 +245,9 @@ void _readText(String s, int start, int end, int? heading, _Runs runs) {
   }
   flush(end);
 }
+
+/// What a line needs to have in it to look like anything but plain text.
+final _special = RegExp(r'[`*_~\[]|https?:');
 
 final _urls = RegExp(r'\bhttps?://[^\s<>()]+');
 

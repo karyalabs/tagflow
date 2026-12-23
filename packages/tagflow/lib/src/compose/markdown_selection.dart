@@ -1,6 +1,8 @@
 import 'dart:math' as math;
 
 import 'package:meta/meta.dart';
+import 'package:tagflow/src/adapters/markdown.dart';
+import 'package:tagflow/src/adapters/plain_text_writer.dart';
 import 'package:tagflow/src/code/markdown_line.dart';
 import 'package:tagflow/src/model/span.dart';
 
@@ -58,13 +60,15 @@ final class MarkdownSelection {
       return _apply([for (final target in targets) ...target.around!.removal]);
     }
     // Markdown does not take every place for a delimiter, such as one between
-    // a letter and a bracket. The ends of words are fine.
+    // a letter and a bracket, or in two cells of a table. The ends of words
+    // are mostly fine.
     for (final selection in [this, _wholeWords]) {
       final marked = selection._apply([
         for (final target in selection._targets(mark))
           if (target.around == null) ...selection._mark(target, mark),
       ]);
-      if (marked._targets(mark).every((target) => target.around != null)) {
+      if (marked._targets(mark).every((target) => target.around != null) &&
+          _readsLike(marked, mark)) {
         return marked;
       }
     }
@@ -123,8 +127,16 @@ final class MarkdownSelection {
     }
     final isUrl = url == null && _url.hasMatch(selected);
     final label = isUrl ? '' : selected;
-    final target = isUrl ? selected : url ?? '';
+    var target = isUrl ? selected : url ?? '';
+    if (target.contains(RegExp(r'[\s()]')) && !target.contains(_angles)) {
+      target = '<$target>';
+    }
     final result = _apply([_Edit(start, end, '[$label]($target)')]);
+    // Not every text can be the text of a link: in code it stays as it is, and
+    // half of another link breaks both.
+    final word = label.isEmpty ? 'x' : label;
+    final check = text.replaceRange(start, end, '[$word](https://a.b)');
+    if (_read(check) != _read(text.replaceRange(start, end, word))) return this;
     // Where the first empty part is, or else after the link.
     final cursor = label.isEmpty
         ? start + 1
@@ -170,9 +182,12 @@ final class MarkdownSelection {
 
   /// Puts the selected lines in a quote, or takes them out of one.
   MarkdownSelection toggleQuote() {
-    final lines = _lines;
+    final lines = _withWholeCode(_lines);
     final isOn = lines.every((line) => text.startsWith('>', line.start));
+    final quote = text.substring(lines.first.start, lines.first.inside);
+    final outside = isOn ? quote.replaceFirst(RegExp('>[ \t]?'), '') : quote;
     return _apply([
+      ?_gapAbove(lines.first, outside, isNeeded: (above) => isOn),
       for (final line in lines)
         if (isOn)
           _Edit(
@@ -182,6 +197,13 @@ final class MarkdownSelection {
           )
         else
           _Edit(line.start, null, '> '),
+      ?_gapBelow(
+        lines.last,
+        outside,
+        isNeeded: (below) => isOn
+            ? _interruptsNothing(below)
+            : below.quote == quote && _isText(below) && !below.isList,
+      ),
     ]);
   }
 
@@ -215,8 +237,9 @@ final class MarkdownSelection {
     ]);
 
     if (line.fence != null) {
-      if (line.fence == FencePart.close) return insert('\n');
-      return _apply([_Edit(start, null, '\n${item.indent}')]);
+      if (start < item.textStart) return insert('\n${item.quote}');
+      final indent = item.isList ? ' ' * item.textColumn : item.indent;
+      return _apply([_Edit(start, null, '\n${item.quote}$indent')]);
     }
     if (start < item.textStart || !item.isList && item.quote.isEmpty) {
       return insert('\n');
@@ -227,20 +250,17 @@ final class MarkdownSelection {
         if (out.text != text) return out;
       }
       final from = item.isList ? line.start + item.quote.length : line.start;
-      // Text right below an item or a quote would still be part of it.
-      final above = _lineAbove(line);
-      final isApart = above == null || _isBlankLine(above, _Item(text, above));
-      final outside = item.isList ? item.quote.trimRight() : '';
+      final outside = item.isList ? item.quote : '';
       return _apply([
-        if (!isApart) _Edit(line.start, null, '$outside\n'),
+        // Text right below an item or quote would still be part of it.
+        ?_gapAbove(line, outside, isNeeded: (above) => true),
         _Edit(from, line.end, ''),
       ]);
     }
     if (!item.isList) return insert('\n${item.quote}');
-    return insert(
-      '\n${item.quote}${item.indent}${_nextMarker(item)}${item.gap}'
-      '${item.box.isEmpty ? '' : '[ ] '}',
-    )._renumbered();
+    final marker = '${_numberAfter(item) ?? ''}${item.delimiter}${item.gap}';
+    final box = item.box.isEmpty ? '' : '[ ] ';
+    return insert('\n${item.quote}${item.indent}$marker$box')._renumbered();
   }
 
   /// Moves the selected list items one level in, under the item above them,
@@ -248,7 +268,10 @@ final class MarkdownSelection {
   MarkdownSelection indent() {
     final lines = _lines;
     if (lines.first.fence == FencePart.code) {
-      return _apply([for (final line in lines) _Edit(line.start, null, '  ')]);
+      return _apply([
+        for (final line in lines)
+          if (line.fence == FencePart.code) _Edit(line.inside, null, '  '),
+      ]);
     }
     final item = _Item(text, lines.first);
     if (!item.isList) return this;
@@ -257,33 +280,56 @@ final class MarkdownSelection {
     if (sibling == null) return this;
     final by = ' ' * (sibling.textColumn - item.column);
     final child = _above(item, (above) => above.column == sibling.textColumn);
-    final moved = _apply([
+    return _apply([
       for (final line in _withChildren(lines))
-        if (_skipBlanks(line.start) < line.end)
-          _Edit(line.start + item.quote.length, null, by),
-      ?_numbered(item, child == null ? '1.' : _nextMarker(child)),
-    ]);
-    return moved._renumbered();
+        if (_isPartOf(line, item)) _Edit(line.inside, null, by),
+    ])._numbered(child == null ? 1 : _numberAfter(child))._renumbered();
   }
 
   /// Moves the selected list items one level out, with everything they hold.
   /// In code it takes indentation off the lines.
   MarkdownSelection outdent() {
     final lines = _lines;
-    final isCode = lines.first.fence == FencePart.code;
+    if (lines.first.fence == FencePart.code) {
+      return _apply([
+        for (final line in lines)
+          if (line.fence == FencePart.code) ?_unindented(line, 2),
+      ]);
+    }
     final item = _Item(text, lines.first);
-    if (!isCode && (!item.isList || item.column == 0)) return this;
-    final parent = isCode
-        ? null
-        : _above(item, (above) => above.column < item.column);
-    final by = isCode ? 2 : item.column - (parent?.column ?? 0);
-    final moved = _apply([
-      for (final line in isCode ? lines : _withChildren(lines))
-        if (line.start + (isCode ? 0 : item.quote.length) case final from)
-          _Edit(from, math.min(_skipBlanks(from), from + by), ''),
-      if (parent != null) ?_numbered(item, _nextMarker(parent)),
-    ]);
-    return isCode ? moved : moved._renumbered();
+    if (!item.isList || item.column == 0) return this;
+    final parent = _above(item, (above) => above.column < item.column);
+    final by = item.column - (parent?.column ?? 0);
+    // What an item holds moves with it, by as much as the item can.
+    var column = item.column;
+    final edits = <_Edit>[];
+    for (final line in _withChildren(lines)) {
+      if (!_isPartOf(line, item)) continue;
+      final selected = _Item(text, line);
+      if (line.start <= lines.last.start && selected.column < column) {
+        column = selected.column;
+      }
+      if (_unindented(line, math.min(by, column)) case final edit?) {
+        edits.add(edit);
+      }
+    }
+    final moved = _apply(edits);
+    return parent == null
+        ? moved._renumbered()
+        : moved._numbered(_numberAfter(parent))._renumbered();
+  }
+
+  _Edit? _unindented(SourceLine line, int by) {
+    final to = math.min(_skipBlanks(line.inside), line.inside + by);
+    return to > line.inside ? _Edit(line.inside, to, '') : null;
+  }
+
+  // A line in fewer quotes goes on with the paragraph above it, wherever it
+  // starts.
+  bool _isPartOf(SourceLine line, _Item item) {
+    final other = _Item(text, line);
+    return other.quote.trim() == item.quote.trim() &&
+        !_isBlankLine(line, other);
   }
 
   // How it is done.
@@ -292,7 +338,7 @@ final class MarkdownSelection {
   List<SourceLine> get _lines {
     final lines = <SourceLine>[];
     for (final line in sourceLines(text)) {
-      if (line.end < start) continue;
+      if (line.end < start && line.next <= start) continue;
       // A selection that ends at the start of a line leaves that line alone.
       if (lines.isNotEmpty && line.start >= end) break;
       lines.add(line);
@@ -336,7 +382,16 @@ final class MarkdownSelection {
         start + open.length,
       );
     }
-    return _apply(_mark(target, mark));
+    final marked = _apply(_mark(target, mark));
+    return _readsLike(marked, mark) ? marked : this;
+  }
+
+  /// Whether [marked], which has a [mark] more, has the same words and links.
+  /// Delimiters that Markdown does not take would be among the words.
+  bool _readsLike(MarkdownSelection marked, Mark mark) {
+    // What was a link or bold in the text is just characters in code.
+    if (mark == Mark.code) return true;
+    return _read(text, withUrls: true) == _read(marked.text, withUrls: true);
   }
 
   // Whether the cursor is in a pair of delimiters with nothing in between.
@@ -357,7 +412,7 @@ final class MarkdownSelection {
   List<_Edit> _mark(_Target target, Mark mark) {
     var (a, b) = (target.start, target.end);
     // Delimiters of two marks nest, and code has none inside it.
-    final others = _allPairs(target.line, target.from);
+    final others = _units(target.line, target.from);
     for (var grew = true; grew;) {
       grew = false;
       for (final other in others) {
@@ -394,15 +449,30 @@ final class MarkdownSelection {
     ];
   }
 
-  List<_Pair> _allPairs(SourceLine line, int from) => [
-    for (final mark in const [
-      Mark.code,
-      Mark.strong,
-      Mark.emphasis,
-      Mark.strikethrough,
-    ])
-      ..._pairs(line, from, mark),
-  ];
+  /// What a mark can go around or inside, but not split: other marks, links
+  /// and URLs.
+  List<_Pair> _units(SourceLine line, int from) {
+    final read = MarkdownLine(text, from, line.end);
+    return [
+      for (final mark in const [
+        Mark.code,
+        Mark.strong,
+        Mark.emphasis,
+        Mark.strikethrough,
+      ])
+        ..._pairs(line, from, mark),
+      for (final MapEntry(key: open, value: close) in read.brackets.entries)
+        if (close > open)
+          _Pair(
+            open > from && text[open - 1] == '!' ? open - 1 : open,
+            open + 1,
+            close,
+            math.min((read.targets[close + 1] ?? close) + 1, line.end),
+          ),
+      for (final url in _urls.allMatches(text.substring(from, line.end)))
+        _Pair(from + url.start, 0, 0, from + url.end, isCode: true),
+    ];
+  }
 
   /// The delimiters of [mark] in [line], whose text starts at [from].
   List<_Pair> _pairs(SourceLine line, int from, Mark mark) {
@@ -464,7 +534,18 @@ final class MarkdownSelection {
       for (final item in used)
         text.substring(item.markerStart, _headingEnd(item)),
     ];
-    final wanted = [for (var i = 0; i < used.length; i++) markerOf(i)];
+    // Each level of a list counts for itself.
+    final counts = <int, int>{};
+    final wanted = [
+      for (final item in used)
+        markerOf(
+          (counts..removeWhere((column, _) => column > item.column)).update(
+            item.column,
+            (count) => count + 1,
+            ifAbsent: () => 0,
+          ),
+        ),
+    ];
     // Any number is a number and any box a box.
     String kind(String marker) => marker
         .replaceFirst(RegExp(r'^\d+[.)]'), '1.')
@@ -474,11 +555,146 @@ final class MarkdownSelection {
     final isOn = markers.indexed.every(
       (entry) => kind(entry.$2) == kind(wanted[entry.$1]),
     );
+    final (first, last) = (used.first, used.last);
+    final isHeading = wanted.first.startsWith('#');
+    final isEmpty = _headingEnd(first) >= first.line.end;
     return _apply([
-      for (final (index, item) in used.indexed)
-        _Edit(item.markerStart, _headingEnd(item), isOn ? '' : wanted[index]),
+      ?_gapAbove(
+        first.line,
+        first.quote,
+        isNeeded: (above) => isOn
+            ? _isText(above) && above.quote == first.quote
+            // An item without text cannot follow a paragraph.
+            : isEmpty && !isHeading && _isText(above) && !above.isList,
+      ),
+      ..._withMarkers([
+        for (final (index, item) in used.indexed)
+          (
+            item: item,
+            end: _headingEnd(item),
+            marker: isOn ? '' : wanted[index],
+            by:
+                (isOn || isHeading ? 0 : wanted[index].indexOf(' ') + 1) -
+                (item.isList ? item.textColumn - item.column : 0),
+          ),
+      ]),
+      ?_gapBelow(
+        last.line,
+        last.quote,
+        isNeeded: (below) => isOn
+            ? _interruptsNothing(below) ||
+                  isHeading && _isText(below) && !below.isList
+            // The next line of a paragraph would go on in the item.
+            : !isHeading &&
+                  !last.isList &&
+                  _isText(below) &&
+                  !below.isList &&
+                  below.quote == last.quote,
+      ),
     ]);
   }
+
+  /// The edits that give items other markers, and move what the items hold by
+  /// as much as the new marker is wider than the old one.
+  List<_Edit> _withMarkers(
+    List<({_Item item, int end, String marker, int by})> changes,
+  ) {
+    final edits = <_Edit>[];
+    final open = <({_Item item, int by})>[];
+    final byLine = {for (final it in changes) it.item.line.start: it};
+    for (final line in sourceLines(text)) {
+      if (open.isEmpty && !byLine.containsKey(line.start)) continue;
+      final item = _Item(text, line);
+      final change = byLine[line.start];
+      if (change == null && _isBlankLine(line, item)) continue;
+      if (line.fence != FencePart.code) {
+        open.removeWhere(
+          (it) =>
+              it.item.column >= item.column ||
+              it.item.quote.trim() != item.quote.trim(),
+        );
+      }
+      var by = 0;
+      for (final it in open) {
+        if (item.column >= it.item.textColumn) by += it.by;
+      }
+      if (by > 0) edits.add(_Edit(line.inside, null, ' ' * by));
+      if (by < 0 && !item.indent.contains('\t')) {
+        if (_unindented(line, -by) case final edit?) edits.add(edit);
+      }
+      if (change != null) {
+        edits.add(_Edit(item.markerStart, change.end, change.marker));
+        if (item.isList) open.add((item: item, by: change.by));
+      }
+    }
+    return edits;
+  }
+
+  /// [lines] with all lines of the code blocks that they are in.
+  List<SourceLine> _withWholeCode(List<SourceLine> lines) {
+    final result = <SourceLine>[];
+    final block = <SourceLine>[];
+    var isIn = false;
+    void endBlock() {
+      if (isIn) result.addAll(block);
+      block.clear();
+      isIn = false;
+    }
+
+    for (final line in sourceLines(text)) {
+      final isLast = line.start > lines.last.start;
+      if (line.fence == null || line.fence == FencePart.open) endBlock();
+      if (isLast && !isIn) break;
+      block.add(line);
+      isIn = isIn || line.start >= lines.first.start && !isLast;
+    }
+    endBlock();
+    return result;
+  }
+
+  // Edits at the edges of what changes. Markdown takes a line of text right
+  // below another as more of the same paragraph, so an empty line has to go
+  // between two that are to be apart, in the quotes [outside].
+
+  _Edit? _gapAbove(
+    SourceLine line,
+    String outside, {
+    required bool Function(_Item above) isNeeded,
+  }) {
+    final above = sourceLines(text)
+        .where((above) => above.next == line.start)
+        .firstOrNull;
+    if (above == null || above.start == line.start) return null;
+    final item = _Item(text, above);
+    return _isBlankLine(above, item) || !_isText(item) || !isNeeded(item)
+        ? null
+        : _Edit(line.start, null, '${outside.trimRight()}\n');
+  }
+
+  _Edit? _gapBelow(
+    SourceLine line,
+    String outside, {
+    required bool Function(_Item below) isNeeded,
+  }) {
+    if (line.next == line.end) return null;
+    final below = sourceLines(text)
+        .where((below) => below.start == line.next)
+        .firstOrNull;
+    if (below == null) return null;
+    final item = _Item(text, below);
+    return _isBlankLine(below, item) || !isNeeded(item)
+        ? null
+        : _Edit(below.start, null, '${outside.trimRight()}\n', isAfter: true);
+  }
+
+  /// Whether the line of [item] has text that the next line can go on with.
+  bool _isText(_Item item) =>
+      item.line.fence == null &&
+      _headingEnd(item) == item.textStart &&
+      !isBreakAt(text, item.markerStart, item.line.end);
+
+  /// Whether the line of [item] starts a list, except below a paragraph.
+  bool _interruptsNothing(_Item item) => (item.number ?? 1) != 1;
 
   int _headingEnd(_Item item) {
     final heading = RegExp(
@@ -525,16 +741,17 @@ final class MarkdownSelection {
     return found;
   }
 
-  SourceLine? _lineAbove(SourceLine line) =>
-      sourceLines(text).where((above) => above.next == line.start).firstOrNull;
-
   bool _isBlankLine(SourceLine line, _Item item) =>
       !item.isList && item.textStart >= line.end;
 
   /// [lines], which start with a list item, and the lines after them that
   /// belong to the last one.
   List<SourceLine> _withChildren(List<SourceLine> lines) {
-    final last = _Item(text, lines.last);
+    final column = [
+      for (final line in lines)
+        if (_Item(text, line) case final item when !_isBlankLine(line, item))
+          item.column,
+    ].reduce(math.min);
     final result = [...lines];
     var blanks = <SourceLine>[];
     for (final line in sourceLines(text)) {
@@ -542,7 +759,7 @@ final class MarkdownSelection {
       final item = _Item(text, line);
       if (_isBlankLine(line, item)) {
         blanks.add(line);
-      } else if (item.column > last.column) {
+      } else if (item.column > column) {
         result
           ..addAll(blanks)
           ..add(line);
@@ -554,16 +771,15 @@ final class MarkdownSelection {
     return result;
   }
 
-  String _nextMarker(_Item item) {
+  /// The number of an item after [item], if that has one.
+  int? _numberAfter(_Item item) {
     final number = item.number;
-    if (number == null) return item.marker;
+    if (number == null) return null;
     // Some number every item 1, and leave the counting to Markdown.
     final before = _above(item, (above) => above.column == item.column);
     final isCounted = before == null || before.number != number;
     final after = _below(item);
-    return isCounted && after?.number != number
-        ? '${number + 1}${item.delimiter}'
-        : item.marker;
+    return isCounted && after?.number != number ? number + 1 : number;
   }
 
   _Item? _below(_Item item) {
@@ -576,16 +792,24 @@ final class MarkdownSelection {
     return null;
   }
 
-  /// Gives [item] the number in [marker], when both have one.
-  _Edit? _numbered(_Item item, String marker) {
-    final number = int.tryParse(marker.substring(0, marker.length - 1));
-    return number == null || item.number == null
-        ? null
-        : _Edit(
-            item.markerStart,
-            item.markerStart + item.marker.length,
-            '$number${item.delimiter}',
-          );
+  /// Gives the first selected item the [number], when it has one.
+  MarkdownSelection _numbered(int? number) {
+    final item = _Item(text, _lines.first);
+    if (number == null || item.number == null) return this;
+    return _apply(_withMarkers([_renumber(item, number)]));
+  }
+
+  ({_Item item, int end, String marker, int by}) _renumber(
+    _Item item,
+    int number,
+  ) {
+    final marker = '$number${item.delimiter}';
+    return (
+      item: item,
+      end: item.markerStart + item.marker.length,
+      marker: marker,
+      by: marker.length - item.marker.length,
+    );
   }
 
   /// Counts the numbered items around the cursor again, each list from its
@@ -609,7 +833,7 @@ final class MarkdownSelection {
       if (line.start <= start && start <= line.end) isPast = true;
       if (line.fence == null && item.isList) block.add(item);
     }
-    final edits = <_Edit>[];
+    final changes = <({_Item item, int end, String marker, int by})>[];
     final open = <({_Item first, int next, int? step})>[];
     for (final item in block) {
       while (open.isNotEmpty && open.last.first.column > item.column) {
@@ -629,15 +853,10 @@ final class MarkdownSelection {
       if (number == null) continue;
       final step = list.step ?? (number == list.first.number ? 0 : 1);
       final wanted = step == 0 ? number : list.next;
-      if (number != wanted) {
-        final from = item.markerStart;
-        edits.add(
-          _Edit(from, from + item.marker.length, '$wanted${item.delimiter}'),
-        );
-      }
+      if (number != wanted) changes.add(_renumber(item, wanted));
       open.last = (first: list.first, next: wanted + 1, step: step);
     }
-    return _apply(edits);
+    return _apply(_withMarkers(changes));
   }
 
   /// Makes [edits], which are in order, and moves the selection with them.
@@ -680,7 +899,16 @@ final class MarkdownSelection {
             '${text.replaceRange(start, end, '[$selected]')})';
 }
 
+final _urls = RegExp(r'\bhttps?://[^\s<>()]+');
+
+final _angles = RegExp('[<>\n]');
+
 final _url = RegExp(r'^(?:https?://|mailto:)[^\s<>()]+$');
+
+/// What a person reads in [markdown], without its marks.
+String _read(String markdown, {bool withUrls = false}) =>
+    PlainTextWriter(includeLinkUrls: withUrls)
+        .write(const MarkdownAdapter().parse(markdown));
 
 bool _isBlank(String char) => char == ' ' || char == '\t' || char == '\r';
 
@@ -775,18 +1003,21 @@ class _Edit {
 /// of a list item with its box.
 class _Item {
   factory _Item(String text, SourceLine line) {
-    final source = text.substring(line.start, line.end);
+    final source = text.substring(line.inside, line.end);
     final match = _pattern.firstMatch(source)!;
-    final (quote, indent) = (match[1]!, match[2]!);
-    final start = line.start + quote.length + indent.length;
-    final isItem = match[3] != null && !isBreakAt(text, start, line.end);
+    final quote = text.substring(line.start, line.inside);
+    final indent = match[1]!;
+    final isItem =
+        match[2] != null &&
+        line.fence != FencePart.code &&
+        !isBreakAt(text, line.inside + indent.length, line.end);
     return _Item._(
       line,
       quote,
       indent,
+      isItem ? match[2]! : '',
       isItem ? match[3]! : '',
-      isItem ? match[4]! : '',
-      isItem ? match[5] ?? '' : '',
+      isItem ? match[4] ?? '' : '',
     );
   }
 
@@ -800,7 +1031,7 @@ class _Item {
   );
 
   static final _pattern = RegExp(
-    r'^((?: {0,3}>[ \t]?)*)([ \t]*)'
+    r'^([ \t]*)'
     r'(?:([-*+]|\d{1,9}[.)])([ \t]+|$)(\[[ xX]\](?:[ \t]+|$))?)?',
   );
 
