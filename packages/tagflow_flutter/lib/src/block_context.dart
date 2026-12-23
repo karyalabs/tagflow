@@ -167,7 +167,10 @@ final class TagflowBlockContext {
     for (final (link, run) in linkRuns(spans)) {
       final parts = <InlineSpan>[];
       for (final span in run) {
-        final resolved = resolveStyle(buildContext, _styleFor(span, base));
+        final resolved = resolveStyle(
+          buildContext,
+          theme.styleOf(span.marks, base, isLink: span.link != null),
+        );
         var inline =
             registry.buildSpan(this, span, resolved) ??
             _plain(
@@ -176,7 +179,13 @@ final class TagflowBlockContext {
               span.marks.contains(Mark.math)
                   ? resolveStyle(
                       buildContext,
-                      _codeStyle(_styleFor(span, base)),
+                      theme.codeStyleIn(
+                        theme.styleOf(
+                          span.marks,
+                          base,
+                          isLink: span.link != null,
+                        ),
+                      ),
                     )
                   : resolved,
             );
@@ -221,54 +230,6 @@ final class TagflowBlockContext {
         child: Text.rich(text, textScaler: TextScaler.noScaling),
       ),
     );
-  }
-
-  // The code style of the theme goes with its paragraphs, so in a heading
-  // code is as much smaller than the heading as it is than a paragraph.
-  TextStyle _codeStyle(TextStyle around) {
-    final code = theme.inlineCodeStyle;
-    final (size, body) = (code.fontSize, theme.paragraphStyle.fontSize);
-    final merged = around.merge(code);
-    return size == null || body == null
-        ? merged
-        : merged.copyWith(fontSize: (around.fontSize ?? body) * size / body);
-  }
-
-  TextStyle _styleFor(Span span, TextStyle base) {
-    var style = base;
-    final decorations = <TextDecoration>[?base.decoration];
-    for (final mark in span.marks) {
-      switch (mark) {
-        case Mark.strong:
-          style = style.copyWith(fontWeight: FontWeight.bold);
-        case Mark.emphasis:
-          style = style.copyWith(fontStyle: FontStyle.italic);
-        case Mark.underline:
-          decorations.add(TextDecoration.underline);
-        case Mark.strikethrough:
-          decorations.add(TextDecoration.lineThrough);
-        case Mark.code:
-          style = _codeStyle(style);
-        case Mark.math:
-          break;
-        case Mark.superscript || Mark.subscript:
-          // A line height of one keeps the line as tall as its other text.
-          style = style.copyWith(
-            fontSize: (style.fontSize ?? 14) * 0.75,
-            height: 1,
-          );
-      }
-    }
-    if (span.link != null) {
-      style = style.merge(theme.linkStyle);
-      if (theme.linkStyle.decoration != null) {
-        decorations.add(theme.linkStyle.decoration!);
-      }
-    }
-    if (decorations.isNotEmpty) {
-      style = style.copyWith(decoration: TextDecoration.combine(decorations));
-    }
-    return style;
   }
 }
 

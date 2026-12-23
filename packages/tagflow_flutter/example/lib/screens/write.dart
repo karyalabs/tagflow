@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import 'package:flutter/widgets.dart';
+import 'package:tagflow/editing.dart';
 import 'package:tagflow/tagflow.dart';
 import 'package:tagflow_example/samples.dart';
 import 'package:tagflow_example/ui.dart';
@@ -19,16 +20,41 @@ class WriteScreen extends StatefulWidget {
 
 enum _Output { page, json }
 
+// What the buttons above the text show and do.
+final _edits = <String, MarkdownSelection Function(MarkdownSelection)>{
+  'Bold': (it) => it.toggle(Mark.strong),
+  'Italic': (it) => it.toggle(Mark.emphasis),
+  'Code': (it) => it.toggle(Mark.code),
+  'Link': (it) => it.link(),
+  'Heading': (it) => it.toggleHeading(2),
+  'List': (it) => it.toggleBullets(),
+  'Tasks': (it) => it.toggleTasks(),
+  'Quote': (it) => it.toggleQuote(),
+};
+
 class _WriteScreenState extends State<WriteScreen> {
   // Mentions are links to `user:`, which the default policy drops.
   static const _adapter = MarkdownAdapter(
     policy: ContentPolicy(allowedSchemes: {'http', 'https', 'mailto', 'user'}),
   );
 
-  final _markdown = _MarkdownController(text: playgroundMarkdown);
-  final _focus = FocusNode();
+  final _markdown = TagflowMarkdownController(text: playgroundMarkdown);
   late var _file = MarkdownFile.parse(_markdown.text, adapter: _adapter);
   _Output _output = _Output.page;
+
+  // Every change comes by here: typing, the buttons, and undo.
+  void _read() {
+    if (_markdown.text == _file.text) return;
+    setState(
+      () => _file = MarkdownFile.parse(_markdown.text, adapter: _adapter),
+    );
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    _markdown.addListener(_read);
+  }
 
   // Only the box in the text changes, so the cursor stays where it is.
   void _toggle(ListItem task) => setState(() {
@@ -39,33 +65,29 @@ class _WriteScreenState extends State<WriteScreen> {
   @override
   void dispose() {
     _markdown.dispose();
-    _focus.dispose();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
-    final colors = AppColors.of(context);
     final document = _file.document;
     return SplitView(
       source: Pane(
         title: 'Markdown, yours to edit',
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 16),
-          child: EditableText(
-            controller: _markdown,
-            focusNode: _focus,
-            style: sourceStyle(context),
-            cursorColor: colors.accent,
-            backgroundCursorColor: colors.muted,
-            selectionColor: colors.accent.withValues(alpha: 0.25),
-            expands: true,
-            maxLines: null,
-            keyboardType: TextInputType.multiline,
-            onChanged: (text) => setState(
-              () => _file = MarkdownFile.parse(text, adapter: _adapter),
+        child: Column(
+          children: [
+            _Toolbar(onEdit: _markdown.edit),
+            Expanded(
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 16),
+                child: TagflowMarkdownField(
+                  controller: _markdown,
+                  placeholder: 'Write something',
+                  expands: true,
+                ),
+              ),
             ),
-          ),
+          ],
         ),
       ),
       result: Pane(
@@ -95,14 +117,26 @@ class _WriteScreenState extends State<WriteScreen> {
   }
 }
 
-/// Highlights the Markdown while it is edited.
-class _MarkdownController extends TextEditingController {
-  _MarkdownController({super.text});
+class _Toolbar extends StatelessWidget {
+  const _Toolbar({required this.onEdit});
+
+  final ValueChanged<MarkdownSelection Function(MarkdownSelection)> onEdit;
 
   @override
-  TextSpan buildTextSpan({
-    required BuildContext context,
-    required bool withComposing,
-    TextStyle? style,
-  }) => highlight(context, text, 'markdown');
+  Widget build(BuildContext context) => TextFieldTapRegion(
+    child: ScrollConfiguration(
+      behavior: ScrollConfiguration.of(context).copyWith(scrollbars: false),
+      child: SingleChildScrollView(
+        scrollDirection: Axis.horizontal,
+        padding: const EdgeInsets.fromLTRB(16, 4, 16, 12),
+        child: Row(
+          spacing: 8,
+          children: [
+            for (final MapEntry(key: label, value: edit) in _edits.entries)
+              Button(label: label, onTap: () => onEdit(edit)),
+          ],
+        ),
+      ),
+    ),
+  );
 }

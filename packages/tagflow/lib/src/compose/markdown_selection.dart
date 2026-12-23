@@ -196,8 +196,8 @@ final class MarkdownSelection {
   /// Starts a new line, as Enter does: a list goes on with its next item, and
   /// a quote with its next line.
   ///
-  /// In an item without text it ends the list, or goes one level up in a
-  /// nested one. Code keeps its indentation. Numbers after a new item go up.
+  /// In an item without text it ends the list with an empty line, or goes one
+  /// level up in a nested one. Code keeps its indentation. Numbers after a new item go up.
   MarkdownSelection newLine() {
     if (!isCursor) {
       return MarkdownSelection(
@@ -226,7 +226,14 @@ final class MarkdownSelection {
         if (out.text != text) return out;
       }
       final from = item.isList ? line.start + item.quote.length : line.start;
-      return _apply([_Edit(from, line.end, '')]);
+      // Text right below an item or a quote would still be part of it.
+      final above = _lineAbove(line);
+      final isApart = above == null || _isBlankLine(above, _Item(text, above));
+      final outside = item.isList ? item.quote.trimRight() : '';
+      return _apply([
+        if (!isApart) _Edit(line.start, null, '$outside\n'),
+        _Edit(from, line.end, ''),
+      ]);
     }
     if (!item.isList) return insert('\n${item.quote}');
     return insert(
@@ -516,6 +523,9 @@ final class MarkdownSelection {
     }
     return found;
   }
+
+  SourceLine? _lineAbove(SourceLine line) =>
+      sourceLines(text).where((above) => above.next == line.start).firstOrNull;
 
   bool _isBlankLine(SourceLine line, _Item item) =>
       !item.isList && item.textStart >= line.end;

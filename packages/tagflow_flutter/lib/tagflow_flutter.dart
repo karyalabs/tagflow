@@ -8,6 +8,8 @@ export 'src/builtins.dart' show TagflowDisclosure;
 export 'src/code_block.dart';
 export 'src/code_theme.dart';
 export 'src/highlight.dart';
+export 'src/markdown_controller.dart' show TagflowMarkdownController;
+export 'src/markdown_field.dart';
 export 'src/palette.dart';
 export 'src/registry.dart';
 export 'src/scope.dart' show TagflowScope;
