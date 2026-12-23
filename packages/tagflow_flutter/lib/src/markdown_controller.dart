@@ -32,7 +32,7 @@ class TagflowMarkdownController extends TextEditingController {
   /// Like any change that comes from the app, it does not call the
   /// `onChanged` of the field. Listen to the controller to hear of all.
   void edit(MarkdownSelection Function(MarkdownSelection markdown) change) =>
-      value = valueOfMarkdown(change(markdown));
+      value = valueOfMarkdown(change(markdown), like: selection);
 
   // Kept for as long as they are true: a field asks for its text on every
   // move of the cursor.
@@ -85,6 +85,8 @@ class TagflowMarkdownController extends TextEditingController {
     final background = style.backgroundColor;
     return style.copyWith(
       color: run.isSyntax ? theme.mutedStyle.color : null,
+      // Where a person wants all text bold, headings are too.
+      fontWeight: text.fontWeight == FontWeight.bold ? FontWeight.bold : null,
       // A field paints what is selected under the text.
       backgroundColor: background?.withValues(alpha: background.a / 2),
     );
@@ -124,12 +126,19 @@ MarkdownSelection markdownSelectionOf(TextEditingValue value) {
       : MarkdownSelection(text, text.length);
 }
 
-/// [markdown] as the value of a text field.
-TextEditingValue valueOfMarkdown(MarkdownSelection markdown) =>
-    TextEditingValue(
-      text: markdown.text,
-      selection: TextSelection(
-        baseOffset: markdown.start,
-        extentOffset: markdown.end,
-      ),
-    );
+/// [markdown] as the value of a text field, selected in the direction that the
+/// person selected in.
+TextEditingValue valueOfMarkdown(
+  MarkdownSelection markdown, {
+  TextSelection? like,
+}) {
+  final MarkdownSelection(:text, :start, :end) = markdown;
+  final isBackwards = like != null && like.extentOffset < like.baseOffset;
+  return TextEditingValue(
+    text: text,
+    selection: TextSelection(
+      baseOffset: isBackwards ? end : start,
+      extentOffset: isBackwards ? start : end,
+    ),
+  );
+}

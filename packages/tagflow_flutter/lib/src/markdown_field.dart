@@ -1,3 +1,6 @@
+import 'dart:async';
+import 'dart:math' as math;
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
@@ -128,7 +131,7 @@ class _TagflowMarkdownFieldState extends State<TagflowMarkdownField>
       widget.undoController ?? (_ownUndo ??= UndoHistoryController());
 
   @override
-  final editableTextKey = GlobalKey<EditableTextState>();
+  GlobalKey<EditableTextState> editableTextKey = GlobalKey();
 
   @override
   bool get forcePressEnabled => defaultTargetPlatform == TargetPlatform.iOS;
@@ -136,8 +139,52 @@ class _TagflowMarkdownFieldState extends State<TagflowMarkdownField>
   @override
   bool get selectionEnabled => true;
 
+  // Undo brings a text back through the formatters, which then must not take
+  // it for typing.
+  late final _typing = _MarkdownTyping(() => !_isUndoing);
+  var _isUndoing = false;
+
+  void _expectUndo() {
+    _isUndoing = true;
+    scheduleMicrotask(() => _isUndoing = false);
+  }
+
+  void _listen(UndoHistoryController undo) => undo
+    ..onUndo.addListener(_expectUndo)
+    ..onRedo.addListener(_expectUndo);
+
+  void _unlisten(UndoHistoryController undo) => undo
+    ..onUndo.removeListener(_expectUndo)
+    ..onRedo.removeListener(_expectUndo);
+
+  @override
+  void initState() {
+    super.initState();
+    _listen(_undo);
+  }
+
+  @override
+  void didUpdateWidget(TagflowMarkdownField oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.undoController != oldWidget.undoController) {
+      _unlisten(oldWidget.undoController ?? _ownUndo!);
+      _listen(_undo);
+    }
+    // Another text has a history of its own. A new field starts one, and does
+    // not get the last change of the old text either.
+    if (widget.controller != oldWidget.controller) {
+      editableTextKey = GlobalKey();
+      if (_focus.hasFocus) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) _write();
+        });
+      }
+    }
+  }
+
   @override
   void dispose() {
+    _unlisten(_undo);
     _ownFocus?.dispose();
     _ownUndo?.dispose();
     super.dispose();
@@ -145,7 +192,11 @@ class _TagflowMarkdownFieldState extends State<TagflowMarkdownField>
 
   KeyEventResult _onKey(FocusNode _, KeyEvent event) {
     final value = widget.controller.value;
-    if (widget.readOnly || value.isComposingRangeValid) {
+    // Keys belong to what is being composed, except on Android, where every
+    // word is while it is typed.
+    if (widget.readOnly ||
+        value.isComposingRangeValid &&
+            defaultTargetPlatform != TargetPlatform.android) {
       return KeyEventResult.ignored;
     }
     // On the web Flutter leaves undo to the browser, which knows only of what
@@ -164,10 +215,14 @@ class _TagflowMarkdownFieldState extends State<TagflowMarkdownField>
       if (!keys.accepts(event, keyboard)) continue;
       final before = markdownSelectionOf(value);
       final after = change(before);
-      // Tab moves the focus where it has nothing to move in the text.
-      if (after == before) return KeyEventResult.ignored;
+      if (after == before) {
+        // Tab moves the focus where it has nothing to move in the text.
+        return event.logicalKey == LogicalKeyboardKey.tab
+            ? KeyEventResult.ignored
+            : KeyEventResult.handled;
+      }
       editableTextKey.currentState?.userUpdateTextEditingValue(
-        valueOfMarkdown(after),
+        valueOfMarkdown(after, like: value.selection),
         SelectionChangedCause.keyboard,
       );
       return KeyEventResult.handled;
@@ -227,7 +282,7 @@ class _TagflowMarkdownFieldState extends State<TagflowMarkdownField>
         // rules, and curly quotes break code.
         smartDashesType: SmartDashesType.disabled,
         smartQuotesType: SmartQuotesType.disabled,
-        inputFormatters: [const _MarkdownTyping(), ...widget.inputFormatters],
+        inputFormatters: [_typing, ...widget.inputFormatters],
         onChanged: widget.onChanged,
         onSelectionChanged: _onSelection,
         cursorColor: selection.cursorColor ?? theme.focusColor,
@@ -247,34 +302,73 @@ class _TagflowMarkdownFieldState extends State<TagflowMarkdownField>
         rendererIgnoresPointer: true,
       ),
     );
-    final placeholder = widget.placeholder;
     return Focus(
       canRequestFocus: false,
       skipTraversal: true,
       onKeyEvent: _onKey,
-      child: _gestures.buildGestureDetector(
-        behavior: HitTestBehavior.translucent,
-        child: RepaintBoundary(
-          child: placeholder == null
-              ? field
-              : Stack(
-                  fit: widget.expands ? StackFit.expand : StackFit.loose,
-                  children: [
-                    ValueListenableBuilder(
-                      valueListenable: widget.controller,
-                      builder: (_, value, _) => Text(
-                        value.text.isEmpty ? placeholder : '',
-                        style: theme.paragraphStyle.copyWith(
-                          color: theme.mutedStyle.color,
-                        ),
-                      ),
-                    ),
-                    field,
-                  ],
-                ),
+      child: Actions(
+        actions: {
+          UndoTextIntent: _ExpectedAction<UndoTextIntent>(_expectUndo),
+          RedoTextIntent: _ExpectedAction<RedoTextIntent>(_expectUndo),
+        },
+        // The field can be smaller than what is there to tap.
+        child: TextFieldTapRegion(
+          child: Semantics(
+            onTap: widget.readOnly ? null : _write,
+            onFocus: () => _focus.hasFocus ? _write() : _focus.requestFocus(),
+            child: _gestures.buildGestureDetector(
+              behavior: HitTestBehavior.translucent,
+              child: RepaintBoundary(child: _withPlaceholder(field, theme)),
+            ),
+          ),
         ),
       ),
     );
+  }
+
+  Widget _withPlaceholder(Widget field, TagflowTheme theme) {
+    final placeholder = widget.placeholder;
+    if (placeholder == null) return field;
+    return Stack(
+      fit: widget.expands ? StackFit.expand : StackFit.loose,
+      children: [
+        ValueListenableBuilder(
+          valueListenable: widget.controller,
+          builder: (_, value, _) => Text(
+            value.text.isEmpty ? placeholder : '',
+            maxLines: widget.maxLines,
+            overflow: TextOverflow.ellipsis,
+            style: theme.paragraphStyle.copyWith(color: theme.mutedStyle.color),
+          ),
+        ),
+        field,
+      ],
+    );
+  }
+
+  /// Goes on with the text, or starts at its end.
+  void _write() {
+    if (widget.readOnly) return;
+    final controller = widget.controller;
+    if (!controller.selection.isValid) {
+      controller.selection = TextSelection.collapsed(
+        offset: controller.text.length,
+      );
+    }
+    editableTextKey.currentState?.requestKeyboard();
+  }
+}
+
+/// Tells the field of an undo, and leaves it to the action of the text field.
+class _ExpectedAction<T extends Intent> extends Action<T> {
+  _ExpectedAction(this.onInvoke);
+
+  final VoidCallback onInvoke;
+
+  @override
+  Object? invoke(T intent) {
+    onInvoke();
+    return callingAction?.invoke(intent);
   }
 }
 
@@ -304,45 +398,49 @@ _shortcuts() => {
 /// into a link. A text field has no other place to hear of them: on a touch
 /// keyboard they are no keys, but a new text.
 class _MarkdownTyping extends TextInputFormatter {
-  const _MarkdownTyping();
+  const _MarkdownTyping(this.isOn);
+
+  final bool Function() isOn;
 
   @override
   TextEditingValue formatEditUpdate(
     TextEditingValue oldValue,
     TextEditingValue newValue,
   ) {
-    final before = markdownSelectionOf(oldValue);
-    final cursor = newValue.selection;
-    if (newValue.isComposingRangeValid || !cursor.isCollapsed) return newValue;
-
+    final TextEditingValue(:text, :selection) = newValue;
+    if (!isOn() || newValue.isComposingRangeValid || !selection.isCollapsed) {
+      return newValue;
+    }
     // What was typed is between the start of what it replaced and the cursor.
     // That is the selection, or the word that a keyboard was working on, which
     // it may correct on Enter.
+    final before = markdownSelectionOf(oldValue);
     final wasComposing = oldValue.isComposingRangeValid;
-    final start = wasComposing && oldValue.composing.start < before.start
-        ? oldValue.composing.start
-        : before.start;
-    final end = cursor.baseOffset;
-    if (end <= start) return newValue;
-    final typed = newValue.text.substring(start, end);
-    final expected = oldValue.text.replaceRange(
-      start,
-      wasComposing && oldValue.composing.end > before.end
-          ? oldValue.composing.end
-          : before.end,
-      typed,
-    );
-    if (newValue.text != expected) return newValue;
+    final word = wasComposing
+        ? oldValue.composing
+        : TextRange(start: before.start, end: before.end);
+    final start = math.min(word.start, before.start);
+    final cursor = selection.baseOffset;
+    final isTyped =
+        cursor > start &&
+        text.startsWith(oldValue.text.substring(0, start)) &&
+        [
+          before.end,
+          word.end,
+        ].any((end) => text.substring(cursor) == oldValue.text.substring(end));
+    if (!isTyped) return newValue;
+    final typed = text.substring(start, cursor);
 
     if (typed.indexOf('\n') == typed.length - 1 &&
         (typed.length == 1 || wasComposing)) {
-      final line = MarkdownSelection(
-        newValue.text.replaceRange(end - 1, end, ''),
-        end - 1,
+      return valueOfMarkdown(
+        MarkdownSelection(
+          text.replaceRange(cursor - 1, cursor, ''),
+          cursor - 1,
+        ).newLine(),
       );
-      return valueOfMarkdown(line.newLine());
     }
-    if (before.isCursor || typed.length == 1) return newValue;
+    if (before.isCursor || typed.length == 1 || wasComposing) return newValue;
     return valueOfMarkdown(before.paste(typed));
   }
 }

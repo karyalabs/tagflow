@@ -92,6 +92,8 @@ void main() {
     ('Enter in an empty item', '- one\n- |', '- one\n- \n|', '- one\n\n|'),
     ('Enter that corrects a word', '- ‹teh›|', '- the\n|', '- the\n- |'),
     ('Enter in text', 'one|', 'one\n|', 'one\n|'),
+    ('Enter in a word', '- ‹te|h›', '- te\n|h', '- te\n- |h'),
+    ('a clause of a word', '‹|今日|は›', '明日は|', '明日は|'),
     ('a pasted line', '- a|', '- a b\n|', '- a b\n|'),
     ('a URL over text', 'a |b|', 'a https://c.d|', 'a [b](https://c.d)|'),
     ('a URL in text', 'a |', 'a https://c.d|', 'a https://c.d|'),
@@ -123,6 +125,52 @@ void main() {
     await _press(tester, LogicalKeyboardKey.keyZ);
     expect(controller.text, 'a word');
   }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+
+  testWidgets('should undo to exactly what was there', (tester) async {
+    await pump(tester, '');
+    await tester.showKeyboard(find.byType(EditableText));
+    // Undone, the line break comes back, and is not an Enter in a list.
+    for (final text in ['- a\n|b', '- a|b']) {
+      tester.testTextInput.updateEditingValue(_value(text));
+      await tester.pump(const Duration(seconds: 1));
+    }
+    await _press(tester, LogicalKeyboardKey.keyZ);
+    expect(controller.value, _value('- a\n|b'));
+  }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+
+  testWidgets('should not undo into the text that was there before', (
+    tester,
+  ) async {
+    await pump(tester, 'one');
+    await tester.enterText(find.byType(EditableText), 'one more');
+    await pump(tester, 'two');
+    await tester.pump(const Duration(seconds: 1));
+    await tester.enterText(find.byType(EditableText), 'two more');
+    await tester.pump(const Duration(seconds: 1));
+    for (var i = 0; i < 3; i++) {
+      await _press(tester, LogicalKeyboardKey.keyZ);
+    }
+    expect(controller.text, 'two');
+  }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+
+  testWidgets('should tell a screen reader that it can be written in', (
+    tester,
+  ) async {
+    final semantics = tester.ensureSemantics();
+    await pump(tester, '', placeholder: 'Write something');
+    FocusManager.instance.primaryFocus!.unfocus();
+    await tester.pump();
+    expect(
+      tester.getSemantics(find.byType(EditableText)),
+      isSemantics(
+        label: 'Write something',
+        isTextField: true,
+        hasTapAction: true,
+        hasFocusAction: true,
+      ),
+    );
+    semantics.dispose();
+  });
 
   testWidgets('should move items with Tab, and the focus elsewhere', (
     tester,
@@ -176,7 +224,9 @@ Future<void> _press(WidgetTester tester, LogicalKeyboardKey key) async {
 }
 
 TextEditingValue _value(String marked) {
-  final composing = RegExp('‹(.*)›').firstMatch(marked)?[1];
+  final composing = RegExp('‹(.*)›')
+      .firstMatch(marked)?[1]
+      ?.replaceAll('|', '');
   final plain = marked.replaceAll(RegExp('[‹›]'), '');
   final parts = plain.split('|');
   final start = parts.first.length;
