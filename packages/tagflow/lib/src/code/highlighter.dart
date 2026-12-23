@@ -1,4 +1,5 @@
 import 'package:meta/meta.dart';
+import 'package:tagflow/src/code/markdown_line.dart';
 
 part 'languages.dart';
 part 'scanners.dart';
