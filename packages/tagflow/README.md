@@ -315,6 +315,25 @@ like `document.apply`.
 The document keeps its ids from edit to edit, so keep the file while it is
 open. Ids of a text that is parsed again come from positions once more.
 
+## Edit Markdown as text
+
+For a text field with Markdown in it, `package:tagflow/editing.dart` has the
+edits as functions of a text and what is selected in it:
+
+```dart
+const text = MarkdownSelection('a word', 2, 6);
+
+text.toggle(Mark.strong).text; // a **word**
+text.link('https://dart.dev').text; // a [word](https://dart.dev)
+text.toggleTasks().text; // - [ ] a word
+const MarkdownSelection('- one', 5).newLine().text; // "- one", then "- "
+```
+
+An edit returns the new text with its new selection, and changes nothing where
+Markdown would not read the result. `markdownRuns` splits a source into pieces
+that look the same, to style it. In Flutter, `TagflowMarkdownField` does all of
+it.
+
 ## Syntax highlighting
 
 `package:tagflow/code.dart` splits code into typed tokens, in pure Dart, so

@@ -23,7 +23,8 @@
   its JSON wire format, the content policy, and the Markdown (with streaming)
   and HTML adapters.
 - [`tagflow_flutter`](packages/tagflow_flutter): `TagflowView`, the component
-  registry, a typed theme and semantics for every block.
+  registry, a typed theme, semantics for every block, and a text field to
+  write Markdown in.
 - [`tagflow_kata`](packages/tagflow_kata): reads documents block by block
   on a kata cursor, with links, tasks, disclosures and copy buttons as
   targets.

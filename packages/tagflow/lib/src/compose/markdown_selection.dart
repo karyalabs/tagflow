@@ -196,8 +196,9 @@ final class MarkdownSelection {
   /// Starts a new line, as Enter does: a list goes on with its next item, and
   /// a quote with its next line.
   ///
-  /// In an item without text it ends the list with an empty line, or goes one
-  /// level up in a nested one. Code keeps its indentation. Numbers after a new item go up.
+  /// In an item without text it ends the list with an empty line, or goes
+  /// one level up in a nested one. Code keeps its indentation. Numbers after
+  /// a new item go up.
   MarkdownSelection newLine() {
     if (!isCursor) {
       return MarkdownSelection(

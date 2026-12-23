@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- `TagflowMarkdownField`, a text field that shows Markdown the way it will
+  read while a person writes it. Enter goes on with lists and quotes, Tab
+  moves items in, a URL pasted over text makes a link, and the usual
+  shortcuts and undo work. `TagflowMarkdownController` holds the text, and its
+  `edit` makes the changes of a toolbar.
 - A [migration guide](../../docs/migrating-to-1.0.md) for apps on `0.0.x` and
   `1.0.0-beta`.
 - **Breaking:** no design system dependency. tagflow_flutter now uses only

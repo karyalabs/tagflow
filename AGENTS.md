@@ -85,6 +85,10 @@ dart run tool/check_readme_snippets.dart  # after changing a README or a public 
   (`changed`, `stale`, `unknown`, `invalid`) and applies all or nothing.
   `MarkdownStream` publishes one patch per update, parses only the open end
   of the text, and ends equal to `MarkdownAdapter().parse(text)`.
+- **Writing** (`package:tagflow/editing.dart`). `MarkdownSelection` has the
+  edits of a Markdown text field as pure functions, and `markdownRuns` its
+  styling. `TagflowMarkdownField` only connects them to `EditableText`: put
+  behavior in the core, where a table of `'a‹›b'` texts tests it.
 - **Files** (`MarkdownFile`). A Markdown text with its document. An edit
   rewrites only the source of what changed and is checked by parsing the
   result. `MarkdownWriter` writes a whole document anew.

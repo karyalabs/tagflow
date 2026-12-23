@@ -97,6 +97,40 @@ blocks it touches. Another `MarkdownStream` in the same place starts over.
 For an answer that arrives as patches from a server, give the view any
 stream of `DocumentUpdate`s instead: `TagflowStreamView(updates: updates)`.
 
+## Write Markdown
+
+`TagflowMarkdownField` is a text field that looks like the page while a person
+writes it. Headings are large, bold text is bold, code is colored, and every
+character of the source stays where it was typed.
+
+```dart
+final note = TagflowMarkdownController(text: '# Groceries\n\n- [ ] ');
+
+TagflowMarkdownField(
+  controller: note,
+  placeholder: 'Write something',
+  onChanged: save,
+)
+```
+
+Enter goes on with the list or quote, Tab moves an item in, and a URL pasted
+over a word makes it a link. The usual shortcuts work, such as Cmd or Ctrl
+with B, I and K. For a toolbar, change the text with `edit`:
+
+```dart
+TextFieldTapRegion(
+  child: MyButton(
+    'Bold',
+    onTap: () => note.edit((it) => it.toggle(Mark.strong)),
+  ),
+)
+```
+
+The edits, such as `toggleTasks`, `link` and `indent`, are plain functions in
+`package:tagflow/editing.dart`. The field brings no design system, so pass
+`selectionControls` and `contextMenuBuilder` from yours for handles and a menu
+on touch screens.
+
 ## Long documents
 
 `TagflowSliver` builds only the blocks in view, next to your own slivers:

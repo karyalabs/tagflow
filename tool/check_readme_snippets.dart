@@ -26,6 +26,7 @@ import 'package:flutter/widgets.dart' hide TableCell;
 import 'package:kata/kata.dart';
 import 'package:tagflow/build.dart';
 import 'package:tagflow/code.dart';
+import 'package:tagflow/editing.dart';
 import 'package:tagflow/html.dart' hide HtmlAdapter;
 import 'package:tagflow/html.dart' show HtmlAdapter;
 import 'package:tagflow/tagflow.dart';
@@ -55,6 +56,10 @@ class MyApp extends Placeholder0 {
 
 class MyChart extends Placeholder0 {
   const MyChart(super.a);
+}
+
+class MyButton extends Placeholder0 {
+  const MyButton(super.a, {required VoidCallback onTap});
 }
 
 class MyHeading extends Placeholder0 {
@@ -89,6 +94,8 @@ const style = TextStyle();
 const Stream<String> tokens = Stream.empty();
 const Stream<DocumentUpdate> updates = Stream.empty();
 void launchUrl(Uri url) {}
+void save(String text) {}
+final note = TagflowMarkdownController();
 void handle(TagflowAction action) {}
 void send(Object? json) {}
 ImageProvider loadImage(ImageBlock image) => NetworkImage(image.url.path);

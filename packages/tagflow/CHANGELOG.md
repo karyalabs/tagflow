@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- `package:tagflow/editing.dart` is what a Markdown editor needs, in pure
+  Dart. `MarkdownSelection` has the edits: `toggle` a mark, `link`, `paste`,
+  headings, lists, tasks and quotes, `newLine`, `indent` and `outdent`.
+  `markdownRuns` tells how each piece of the source looks. The field that uses
+  them is `TagflowMarkdownField` in tagflow_flutter.
 - `MarkdownFile` edits a Markdown file without rewriting it. It holds the text
   together with its document: `MarkdownFile.parse(text).text` is `text`, byte
   for byte, checking a task changes one character, and any other edit
