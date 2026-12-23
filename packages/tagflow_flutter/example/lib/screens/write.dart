@@ -91,7 +91,7 @@ class _WriteScreenState extends State<WriteScreen> {
         ),
       ),
       result: Pane(
-        title: '${document.allBlocks.length} blocks, one TagflowDocument',
+        title: 'One TagflowDocument, blocks: ${document.allBlocks.length}',
         trailing: Segmented<_Output>(
           options: const {_Output.page: 'Page', _Output.json: 'JSON'},
           selected: _output,
